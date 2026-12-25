@@ -28,6 +28,7 @@
 #include <string.h>
 #include "config.h"
 #include "buffers.h"
+#include "cmdlog.h"
 #include "d64ops.h"
 #include "dirent.h"
 #include "display.h"
@@ -45,7 +46,37 @@
 #include "utils.h"
 #include "wrapops.h"
 #include "fileops.h"
+#include "multidrive.h"
 #include "display_lcd.h"
+
+#ifdef CONFIG_MD_CONTAINERS
+/* XI: non-zero if a FAT entry of this name is listed as a directory */
+/* (in place of its own type, or with XI2 a second time). XI3 lists   */
+/* containers only, XI4 containers and disk images.                   */
+static uint8_t listed_as_dir(uint8_t *name) {
+  uint8_t image = check_imageext(name) != IMG_UNKNOWN;
+
+  if (image_as_dir >= IMAGE_DIR_CTR)
+    return md_container_ext(name) || (image_as_dir == IMAGE_DIR_ALL && image);
+  return image;
+}
+
+/* XI1/XI3/XI4: list a FAT entry as a directory. XI4 shows the size of */
+/* a DNP in tracks (what N needs to create one of the same size), else */
+/* 0 as CMD drives show for directories.                               */
+static void list_as_dir(cbmdirent_t *dent) {
+  dent->typeflags = (dent->typeflags & 0xf0) | TYPE_DIR;
+  if (image_as_dir == IMAGE_DIR_ALL) {
+    dent->blocksize = (check_imageext(dent->pvt.fat.realname) == IMG_IS_DNP) ?
+                      dent->pvt.fat.size64k : 0;
+    dent->remainder = 0xff;
+  }
+}
+#else
+#  define listed_as_dir(name) (check_imageext(name) != IMG_UNKNOWN)
+#  define list_as_dir(dent) \
+     ((dent)->typeflags = ((dent)->typeflags & 0xf0) | TYPE_DIR)
+#endif
 
 /* ------------------------------------------------------------------------- */
 /*  global variables                                                         */
@@ -116,6 +147,17 @@ const PROGMEM uint8_t filetypes[] = {
 #ifdef CONFIG_D80D82
   '8','0',' ', // 12
   '8','2',' ', // 13
+#elif defined(CONFIG_D67) || defined(CONFIG_CVT)
+  '?','?','?', // 12
+  '?','?','?', // 13
+#endif
+#ifdef CONFIG_CVT
+  'C','V','T', // 14 = TYPE_CVT
+#elif defined(CONFIG_D67)
+  '?','?','?', // 14
+#endif
+#ifdef CONFIG_D67
+  '6','7',' ', // 15 = TYPE_D67 (partition directory)
 #endif
 };
 
@@ -256,34 +298,102 @@ static uint8_t dir_footer(buffer_t *buf) {
   buf->lastused = 31;
   buf->sendeoi  = 1;
 
+#ifdef CONFIG_MULTIDRIVE
+  if (buf->pvt.dir.nextpart != MD_NO_SLOT) {
+    /* Dual drive without drive number: continue with drive 1 like */
+    /* CBM DOS 2 does. The footer line ends at offset 29, the next */
+    /* header (without load address) follows directly.             */
+    path_t   path;
+    uint8_t *hdr = buf->data + 30;
+
+    path.part = buf->pvt.dir.nextpart;
+    path.dir  = partition[path.part].current_dir;
+    buf->pvt.dir.nextpart = MD_NO_SLOT;
+
+    memcpy_P(hdr, dirheader + 2, sizeof(dirheader) - 2);
+    hdr[HEADER_OFFSET_DRIVE - 2] = md_slot_drive(path.part);
+
+    if (dir_label(&path, hdr + HEADER_OFFSET_NAME - 2) ||
+        disk_id(&path, hdr + HEADER_OFFSET_ID - 2) ||
+        opendir(&buf->pvt.dir.dh, &path)) {
+      /* drive 1 not readable, end the listing after drive 0 */
+      buf->data[30] = buf->data[31] = 0;   // restore end of program
+      set_error(ERROR_OK);
+      return 0;
+    }
+
+    buf->lastused = 30 + sizeof(dirheader) - 2 - 1;
+    buf->sendeoi  = 0;
+  }
+#endif
+
   return 0;
 }
 
 /* Callback for the partition directory */
 static uint8_t pdir_refill(buffer_t* buf) {
   cbmdirent_t dent;
+  uint8_t part;
 
   buf->position = 0;
 
   /* read volume name */
-  while(buf->pvt.pdir.part < max_part) {
-    if (disk_label(buf->pvt.pdir.part, dent.name)) {
+  /* multi-drive: the drives of the addressed device by drive number */
+  while (buf->pvt.pdir.part < (md_active ? MD_MAX_PART + 1 : max_part)) {
+    part = buf->pvt.pdir.part++;
+#ifdef CONFIG_MULTIDRIVE
+    if (md_active) {
+      /* drive 0 of a CMD device is the current partition, not a drive */
+      if (part == 0 && !md_is_cbmdos())
+        continue;
+      part = md_drive_slot(part);
+      if (part == MD_NO_SLOT)
+        continue;
+    }
+
+#ifdef CONFIG_MD_CONTAINERS
+    if (md_ctr_drive(part)) {
+      /* a partition of a container: its name in the partition table */
+      if (md_table_name(part, md_slot_drive(part), dent.name)) {
+        free_buffer(buf);
+        return 1;
+      }
+    } else
+#endif
+    if (md_active && partition[part].fop == &fatops) {
+      /* a directory: its name, like the header of its directory */
+      path_t root;
+
+      root.part    = part;
+      root.dir.fat = md_root_cluster(part);
+      if (dir_label(&root, dent.name)) {
+        free_buffer(buf);
+        return 1;
+      }
+      dent.name[CBM_NAME_LENGTH] = 0;
+      for (uint8_t i = CBM_NAME_LENGTH; i-- && dent.name[i] == ' '; )
+        dent.name[i] = 0;
+    } else
+#endif
+    if (disk_label(part, dent.name)) {
       free_buffer(buf);
       return 1;
     }
 
-    dent.blocksize = buf->pvt.pdir.part+1;
+    dent.blocksize = md_part_number(part);
 
-    if (partition[buf->pvt.pdir.part].fop == &d64ops) {
+    if (partition[part].fop == &d64ops) {
       /* Use the correct partition type for Dxx images */
-      dent.typeflags = (partition[buf->pvt.pdir.part].imagetype & D64_TYPE_MASK)
+      dent.typeflags = (partition[part].imagetype & D64_TYPE_MASK)
                        + TYPE_NAT - 1;
+#ifdef CONFIG_D67
+      if (dent.typeflags == D64_TYPE_D67 + TYPE_NAT - 1)
+        dent.typeflags = TYPE_D67;
+#endif
     } else {
       /* Anything else is "native" */
       dent.typeflags = TYPE_NAT;
     }
-
-    buf->pvt.pdir.part++;
 
     /* Parse the name pattern */
     if (buf->pvt.pdir.matchstr &&
@@ -327,34 +437,47 @@ static uint8_t dir_refill(buffer_t *buf) {
     return 0;
   }
 
-  switch (next_match(&buf->pvt.dir.dh,
-                     buf->pvt.dir.matchstr,
-                     buf->pvt.dir.match_start,
-                     buf->pvt.dir.match_end,
-                     buf->pvt.dir.filetype,
-                     &dent)) {
-  case 0:
-    if (image_as_dir != IMAGE_DIR_NORMAL &&
-        dent.opstype == OPSTYPE_FAT &&
-        check_imageext(dent.pvt.fat.realname) != IMG_UNKNOWN) {
-      if (image_as_dir == IMAGE_DIR_DIR) {
-        dent.typeflags = (dent.typeflags & 0xf0) | TYPE_DIR;
-      } else {
-        /* Prepare to redisplay image file as directory */
-        buf->pvt.dir.counter = 1;
-        /* Use the end of the buffer as temporary storage */
-        memcpy(buf->data+256-sizeof(dent), &dent, sizeof(dent));
+  /* The type filter (=P, =B, ...) applies to the type as listed, which */
+  /* XI may have changed to DIR, so it is checked here after XI and not */
+  /* in next_match. Only the hidden flag is passed on.                  */
+  uint8_t want = buf->pvt.dir.filetype & TYPE_MASK;
+
+  while (1) {
+    switch (next_match(&buf->pvt.dir.dh,
+                       buf->pvt.dir.matchstr,
+                       buf->pvt.dir.match_start,
+                       buf->pvt.dir.match_end,
+                       buf->pvt.dir.filetype & ~TYPE_MASK,
+                       &dent)) {
+    case 0:
+      if (image_as_dir != IMAGE_DIR_NORMAL &&
+          dent.opstype == OPSTYPE_FAT &&
+          listed_as_dir(dent.pvt.fat.realname)) {
+        if (IMAGE_DIR_REPLACES(image_as_dir)) {
+          list_as_dir(&dent);
+        } else if (want == TYPE_DIR) {
+          /* XI2 with =B/=D: only the entry as directory */
+          dent.typeflags = TYPE_DIR;
+        } else if (!want) {
+          /* Prepare to redisplay image file as directory */
+          buf->pvt.dir.counter = 1;
+          /* Use the end of the buffer as temporary storage */
+          memcpy(buf->data+256-sizeof(dent), &dent, sizeof(dent));
+        }
+        /* XI2 with any other filter: only the entry with its own type */
       }
+      if (want && (dent.typeflags & TYPE_MASK) != want)
+        continue;
+      createentry(&dent, buf, buf->pvt.dir.format);
+      return 0;
+
+    case -1:
+      return dir_footer(buf);
+
+    default:
+      free_buffer(buf);
+      return 1;
     }
-    createentry(&dent, buf, buf->pvt.dir.format);
-    return 0;
-
-  case -1:
-    return dir_footer(buf);
-
-  default:
-    free_buffer(buf);
-    return 1;
   }
 }
 
@@ -407,9 +530,9 @@ static uint8_t rawdir_refill(buffer_t *buf) {
 
     if (image_as_dir != IMAGE_DIR_NORMAL &&
         dent.opstype == OPSTYPE_FAT &&
-        check_imageext(dent.pvt.fat.realname) != IMG_UNKNOWN) {
-      if (image_as_dir == IMAGE_DIR_DIR) {
-        dent.typeflags = (dent.typeflags & 0xf0) | TYPE_DIR;
+        listed_as_dir(dent.pvt.fat.realname)) {
+      if (IMAGE_DIR_REPLACES(image_as_dir)) {
+        list_as_dir(&dent);
       } else {
         /* Prepare to redisplay image file as directory */
         buf->pvt.dir.counter |= 0x80;
@@ -468,10 +591,16 @@ static void load_directory(uint8_t secondary) {
     return;
 
   uint8_t *name;
+#ifdef CONFIG_MD_CONTAINERS
+  uint8_t *sysname;
+#endif
 
   buf->secondary = secondary;
   buf->read      = 1;
   buf->lastused  = 31;
+#ifdef CONFIG_MULTIDRIVE
+  buf->pvt.dir.nextpart = MD_NO_SLOT;
+#endif
 
   if (command_length > 2 && secondary == 0) {
     if(command_buffer[1]=='=') {
@@ -485,6 +614,35 @@ static void load_directory(uint8_t secondary) {
 
         /* set partition number */
         buf->data[HEADER_OFFSET_DRIVE] = max_part;
+
+#ifdef CONFIG_MULTIDRIVE
+        if (md_active) {
+          /* the number of drives of the addressed device */
+          buf->data[HEADER_OFFSET_DRIVE] = 0;
+          for (pos = 0; pos < max_part; pos++)
+            if (md_part_visible(pos))
+              buf->data[HEADER_OFFSET_DRIVE]++;
+          pos = 1;
+
+          /* a CBM DOS 2 drive has no partitions, so no system partition */
+          if (md_is_cbmdos())
+            buf->lastused = 31;
+        }
+#endif
+#ifdef CONFIG_MD_CONTAINERS
+        /* a container has a system partition with a name of its own */
+        sysname = buf->data + 128;
+        if (md_ctr_drive(current_part) &&
+            !md_table_name(current_part, 0, sysname)) {
+          uint8_t *p = buf->data + 32 + 8;  // behind the quote
+
+          memset(p, ' ', 18);
+          memcpy(p, sysname, ustrlen(sysname));
+          p[ustrlen(sysname)] = '"';
+        } else {
+          ustrcpy_P(sysname, PSTR("SYSTEM"));
+        }
+#endif
 
         /* Let the refill callback handle everything else */
         buf->refill = pdir_refill;
@@ -510,6 +668,12 @@ static void load_directory(uint8_t secondary) {
             case '8':
               buf->pvt.pdir.filetype = TYPE_NAT + D64_TYPE_D81 - 1;
               break;
+
+#ifdef CONFIG_D67
+            case '6':
+              buf->pvt.pdir.filetype = TYPE_D67;
+              break;
+#endif
             }
 
             /* The system partition has no image type */
@@ -528,7 +692,11 @@ static void load_directory(uint8_t secondary) {
           buf->pvt.pdir.matchstr = name;
 
           /* Hide the system partition if the pattern doesn't match it */
+#ifdef CONFIG_MD_CONTAINERS
+          if (name && *name && !match_name_str(name, sysname, 0))
+#else
           if (name && *name && !match_name_str(name, (uint8_t *)"SYSTEM", 0))
+#endif
             buf->lastused = 31;
         }
         stick_buffer(buf);
@@ -624,6 +792,12 @@ static void load_directory(uint8_t secondary) {
       }
     } else {
       /* Command string is two characters long, parse the drive */
+#ifdef CONFIG_MULTIDRIVE
+      md_drive_given = 1;
+      if (md_active && isdigit(command_buffer[1]))
+        path.part = md_drive_slot(command_buffer[1] - '0');
+      else
+#endif
       if (command_buffer[1] == '0')
         path.part = current_part;
       else if (isdigit(command_buffer[1]))
@@ -635,6 +809,9 @@ static void load_directory(uint8_t secondary) {
       else {
         buf->pvt.dir.matchstr = command_buffer + 1;
         path.part = current_part;
+#ifdef CONFIG_MULTIDRIVE
+        md_drive_given = 0;
+#endif
       }
       if (path.part >= max_part) {
         set_error(ERROR_DRIVE_NOT_READY);
@@ -645,6 +822,9 @@ static void load_directory(uint8_t secondary) {
         return;
     }
   } else {
+#ifdef CONFIG_MULTIDRIVE
+    md_drive_given = 0;
+#endif
     path.part = current_part;
     path.dir  = partition[path.part].current_dir;  // if you do not do this, get_label will fail below.
     if (opendir(&buf->pvt.dir.dh, &path))
@@ -692,6 +872,18 @@ scandone:
 
     /* set partition number */
     buf->data[HEADER_OFFSET_DRIVE] = path.part+1;
+
+#ifdef CONFIG_MULTIDRIVE
+    if (md_active) {
+      /* CBM style: the header line number is the drive number */
+      buf->data[HEADER_OFFSET_DRIVE] = md_slot_drive(path.part);
+
+      /* no drive number on a dual drive: list drive 1 afterwards */
+      if (md_is_dual() && !md_drive_given &&
+          path.part == md_drive_slot(0))
+        buf->pvt.dir.nextpart = md_drive_slot(1);
+    }
+#endif
 
     /* read directory name */
     if (dir_label(&path, buf->data+HEADER_OFFSET_NAME))
@@ -838,6 +1030,21 @@ static uint8_t free_unopened_buffer(buffer_t *buf) {
   return 0;
 }
 
+#ifdef CONFIG_CVT
+uint8_t record_select = RECSEL_NONE;
+
+/* Open flags for an open for reading: the selected record, if any. */
+/* It is used up by that.                                            */
+static uint8_t take_record_select(void) {
+  uint8_t flags = 0;
+
+  if (record_select != RECSEL_NONE)
+    flags = OPENFLAG_RECORD | record_select;
+  record_select = RECSEL_NONE;
+  return flags;
+}
+#endif
+
 /**
  * file_open_previous - reopens the last opened file
  *
@@ -855,7 +1062,11 @@ void file_open_previous(void) {
   buf->secondary = 0;
 
   display_filename_read(path.part, CBM_NAME_LENGTH, dent.name);
+#ifdef CONFIG_CVT
+  open_read(&path, &dent, buf, take_record_select());
+#else
   open_read(&path, &dent, buf, 0);
+#endif
   if (free_unopened_buffer(buf))
     previous_file_dirent.name[0] = 0;
 }
@@ -872,6 +1083,10 @@ void file_open(uint8_t secondary) {
   buffer_t *buf;
   uint8_t i = 0;
   uint8_t recordlen = 0;
+
+#ifdef CONFIG_CMD_LOG
+  cmdlog(CMDLOG_OPEN, secondary, command_buffer, command_length);
+#endif
 
   /* If the secondary is already in use, close the existing buffer */
   buf = find_buffer(secondary);
@@ -917,6 +1132,9 @@ void file_open(uint8_t secondary) {
   enum open_modes mode = OPEN_READ;
   uint8_t filetype = TYPE_DEL;
   uint8_t implicit_type = 0;
+#ifdef CONFIG_CVT
+  uint8_t openflags = 0;
+#endif
 
   /* check for a single * to load the previous file */
   if (secondary         == 0 &&
@@ -957,6 +1175,12 @@ void file_open(uint8_t secondary) {
       mode = OPEN_MODIFY;
       break;
 
+#ifdef CONFIG_CVT
+    case 'V': /* deliver the file as a GEOS CVT stream */
+      openflags |= OPENFLAG_CVT;
+      break;
+#endif
+
     case 'D': /* DEL */
       filetype = TYPE_DEL;
       break;
@@ -990,6 +1214,22 @@ void file_open(uint8_t secondary) {
     return;
   }
 
+#ifdef CONFIG_CVT
+  /* A record selected with P on channel 15 is for this open, if it reads */
+  /* (the directory above leaves it alone: it is listed before a copy).   */
+  /* Secondary 0 always reads, 1 always writes.                           */
+  if (secondary == 0 ||
+      (secondary != 1 && mode != OPEN_WRITE && mode != OPEN_APPEND &&
+       mode != OPEN_MODIFY)) {
+    uint8_t rec = take_record_select();
+    if (rec)
+      openflags = rec;
+  }
+#  ifdef RECSEL_CLEAR_ON_WRITE
+  record_select = RECSEL_NONE;
+#  endif
+#endif
+
   /* Parse path+partition numbers */
   uint8_t *fname;
   int8_t res;
@@ -1000,6 +1240,9 @@ void file_open(uint8_t secondary) {
   if (parse_path(command_buffer, &path, &fname, 0))
       return;
 
+#ifdef CONFIG_MULTIDRIVE
+ match_again:
+#endif
 #ifdef CONFIG_M2I
   /* For M2I only: Remove trailing spaces from name */
   if (partition[path.part].fop == &m2iops) {
@@ -1030,13 +1273,30 @@ void file_open(uint8_t secondary) {
       break;
   } while (res == 0);
 
+#ifdef CONFIG_MULTIDRIVE
+  /* Dual drive, no drive number, reading: CBM DOS 2 searches drive 1 */
+  /* too if the file is not on drive 0. Not if a path was given.      */
+  if (res < 0 && md_is_dual() && !md_drive_given &&
+      mode != OPEN_WRITE && secondary != 1 && filetype != TYPE_REL &&
+      path.part == md_drive_slot(0) && !ustrchr(command_buffer, '/')) {
+    path.part = md_drive_slot(1);
+    path.dir  = partition[path.part].current_dir;
+    md_drive_given = 1;    // search drive 1 only once
+    goto match_again;
+  }
+#endif
+
   if(res && filetype == TYPE_REL && !recordlen) {
     set_error(ERROR_SYNTAX_UNABLE);
     return;
   }
 
   /* If match found is a REL... */
-  if(!res && (dent.typeflags & TYPE_MASK) == TYPE_REL) {
+  if(!res && (dent.typeflags & TYPE_MASK) == TYPE_REL
+#ifdef CONFIG_CVT
+     && !openflags      /* with V it is read like any other file, as a CVT */
+#endif
+    ) {
     /* requested type must be REL or DEL */
     if(filetype != TYPE_REL && filetype != TYPE_DEL) {
       set_error(ERROR_FILE_TYPE_MISMATCH);
@@ -1072,6 +1332,19 @@ void file_open(uint8_t secondary) {
     if (filetype == TYPE_DEL)
       filetype = TYPE_SEQ;
   }
+#ifdef CONFIG_CVT
+  /* A CVT is read, or written to a new file in one go. Appending or    */
+  /* modifying would break the structure, ",L" would create a REL file. */
+  if (openflags) {
+    if (mode == OPEN_APPEND || mode == OPEN_MODIFY || filetype == TYPE_REL) {
+      set_error(ERROR_SYNTAX_UNABLE);
+      return;
+    }
+    if (mode == OPEN_WRITE)
+      filetype = TYPE_CVT;
+  }
+#endif
+
   if (mode == OPEN_READ)
     DS_LOAD(command_buffer);
   if (mode == OPEN_WRITE) {
@@ -1160,7 +1433,11 @@ void file_open(uint8_t secondary) {
     /* The behaviour on FAT is different to original hardware, where modify */
     /* only allows to read files which haven't been properly closed.        */
     display_filename_read(path.part,CBM_NAME_LENGTH,dent.name);
+#ifdef CONFIG_CVT
+    open_read(&path, &dent, buf, (mode == OPEN_MODIFY) | openflags);
+#else
     open_read(&path, &dent, buf, (mode == OPEN_MODIFY));
+#endif
     break;
 
   case OPEN_WRITE:

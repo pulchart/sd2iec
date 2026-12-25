@@ -37,6 +37,7 @@
 #include "doscmd.h"
 #include "errormsg.h"
 #include "ff.h"
+#include "cvt.h"
 #include "fileops.h"
 #include "flags.h"
 #include "led.h"
@@ -49,6 +50,7 @@
 #include "ustring.h"
 #include "wrapops.h"
 #include "fatops.h"
+#include "multidrive.h"
 
 #include "display_lcd.h"
 
@@ -61,7 +63,11 @@
 static const PROGMEM char p00marker[] = "C64File";
 #define P00MARKER_LENGTH 7
 
-typedef enum { EXT_UNKNOWN, EXT_IS_X00, EXT_IS_TYPE } exttype_t;
+typedef enum { EXT_UNKNOWN, EXT_IS_X00, EXT_IS_TYPE
+#ifdef CONFIG_CVT
+             , EXT_IS_CVT
+#endif
+} exttype_t;
 
 uint8_t file_extension_mode;
 uint8_t file_extension_lock;
@@ -175,6 +181,10 @@ static exttype_t check_extension(uint8_t *name, uint8_t **ext) {
              (f=='R' && s == 'E' && t == 'L') ||
              (f=='U' && s == 'S' && t == 'R'))
       return EXT_IS_TYPE;
+#ifdef CONFIG_CVT
+    else if (f == 'C' && s == 'V' && t == 'T' && *(*ext+3) == 0)
+      return EXT_IS_CVT;
+#endif
   }
   return EXT_UNKNOWN;
 }
@@ -212,6 +222,10 @@ imgtype_t check_imageext(uint8_t *name) {
       return IMG_IS_DNP;
     if ((s == '6' && t == '4') || (s == '4' && t == '1'))
       return IMG_IS_D41;
+#ifdef CONFIG_D67
+    if (s == '6' && t == '7')
+      return IMG_IS_D67;
+#endif
 #ifdef CONFIG_D80D82
     if (s == '7' && t == '1')
       return IMG_IS_D71;
@@ -292,40 +306,7 @@ static void pet2asc(uint8_t *buf) {
   }
 }
 
-#ifdef CONFIG_XE5
-/* Longest long name used by the modes before 5, longer ones show their 8.3 name */
-#ifdef CONFIG_LCD_DISPLAY
-#define LFN_LEGACY_MAX 32
-#else
-#define LFN_LEGACY_MAX 20
-#endif
-
-/* Longest encoded name in extension mode 5, a type suffix comes on top */
-#define XE5_NAME_MAX 41
-
-/* Buffer for the FAT name in extension mode 5: name, ".PRG" or "{}", NUL */
-static uint8_t xe5_name[XE5_NAME_MAX + 5];
-
 static const PROGMEM char devnames[] = "CONPRNAUXNULCOMLPT";
-
-/* Convert a hex digit to its value, returns false if it is none */
-static bool hex2bin(uint8_t c, uint8_t *out) {
-  if (c >= '0' && c <= '9')
-    *out = c - '0';
-  else if (c >= 'A' && c <= 'F')
-    *out = c - 'A' + 10;
-  else if (c >= 'a' && c <= 'f')
-    *out = c - 'a' + 10;
-  else
-    return false;
-
-  return true;
-}
-
-/* Convert the value of a nibble to a hex digit */
-static uint8_t bin2hex(uint8_t n) {
-  return n < 10 ? '0' + n : 'A' - 10 + n;
-}
 
 /* Check if the first len characters are a DOS device name, with or without extension */
 static bool is_reserved_name(const uint8_t *name, uint8_t len) {
@@ -348,6 +329,39 @@ static bool is_reserved_name(const uint8_t *name, uint8_t len) {
   }
 
   return false;
+}
+
+#ifdef CONFIG_XE5
+/* Longest long name used by the modes before 5, longer ones show their 8.3 name */
+#ifdef CONFIG_LCD_DISPLAY
+#define LFN_LEGACY_MAX 32
+#else
+#define LFN_LEGACY_MAX 20
+#endif
+
+/* Longest encoded name in extension mode 5, a type suffix comes on top */
+#define XE5_NAME_MAX 41
+
+/* Buffer for the FAT name in extension mode 5: name, ".PRG" or "{}", NUL */
+static uint8_t xe5_name[XE5_NAME_MAX + 5];
+
+/* Convert a hex digit to its value, returns false if it is none */
+static bool hex2bin(uint8_t c, uint8_t *out) {
+  if (c >= '0' && c <= '9')
+    *out = c - '0';
+  else if (c >= 'A' && c <= 'F')
+    *out = c - 'A' + 10;
+  else if (c >= 'a' && c <= 'f')
+    *out = c - 'a' + 10;
+  else
+    return false;
+
+  return true;
+}
+
+/* Convert the value of a nibble to a hex digit */
+static uint8_t bin2hex(uint8_t n) {
+  return n < 10 ? '0' + n : 'A' - 10 + n;
 }
 
 /* Check if the first len characters of name end in .PRG, .SEQ, .USR or .REL */
@@ -621,6 +635,16 @@ static uint8_t* build_name(uint8_t *name, uint8_t type, uint8_t how) {
   }
 #endif
 
+#if defined(CONFIG_CVT) && defined(CONFIG_XE5)
+  /* The name does not matter for a CVT: if FAT can't hold it, the file */
+  /* gets the encoded name of extension mode 5. Encode it now, pet2asc  */
+  /* below can't be undone.                                             */
+  uint8_t cvt_len = 0;
+
+  if (type == TYPE_CVT)
+    cvt_len = encode_xe5(name);
+#endif
+
   /* convert to PETSCII */
   pet2asc(name);
 
@@ -636,6 +660,9 @@ static uint8_t* build_name(uint8_t *name, uint8_t type, uint8_t how) {
 
   /* PC64 mode or invalid FAT name? */
   if (how != BN_RENAME &&
+#ifdef CONFIG_CVT
+      type != TYPE_CVT &&   /* a CVT is never an x00 file */
+#endif
       ((file_extension_mode == 1 && type != TYPE_PRG) ||
        file_extension_mode == 2 || how == BN_X00RENAME ||
        !is_valid_fat_name(name))) {
@@ -666,6 +693,12 @@ static uint8_t* build_name(uint8_t *name, uint8_t type, uint8_t how) {
       return x00ext;
   }
 
+#if defined(CONFIG_CVT) && defined(CONFIG_XE5)
+  /* A CVT name FAT can't hold: the encoded name, it gets the .CVT below */
+  if (type == TYPE_CVT && cvt_len && !is_valid_fat_name(name))
+    ustrcpy(name, xe5_name);
+  else
+#endif
   if (!is_valid_fat_name(name)) {
     *name = 0;
     return NULL;
@@ -673,6 +706,9 @@ static uint8_t* build_name(uint8_t *name, uint8_t type, uint8_t how) {
 
   /* type-suffix mode? */
   if ((file_extension_mode == 3 && type != TYPE_PRG) ||
+#ifdef CONFIG_CVT
+      type == TYPE_CVT ||   /* a CVT is recognized by it, ET:name,V */
+#endif
       (file_extension_mode == 4)) {
     /* Append type suffix to the file name */
     while (*name) name++;
@@ -946,40 +982,235 @@ static uint8_t fat_file_close(buffer_t *buf) {
     return 0;
 }
 
+#ifndef CONFIG_NO_FAST_COPY
+/**
+ * fat_copy_fast - copy the rest of a FAT file into another one (C command)
+ * @src: buffer of the source, opened for reading, first block read
+ * @dst: buffer of the destination, opened for writing, nothing in it
+ *
+ * The C command moves 254 bytes at a time, which do not fit the 512 byte
+ * sectors of the card: with the single sector buffer of FatFs every step
+ * switches between both files and reads and writes partial sectors. When
+ * both are plain FAT files, the rest of the source is copied here with
+ * f_read/f_write through the largest run of free buffers instead, so
+ * FatFs moves whole sectors directly and switches files once per run.
+ * Returns 0 if copied, 1 on error, 2 if it does not apply (the caller
+ * copies as usual then).
+ */
+uint8_t fat_copy_fast(buffer_t *src, buffer_t *dst) {
+  FRESULT  res;
+  UINT     done, len;
+  uint8_t  i, run = 0, best = 0, start = 0;
+
+  /* not with data of an earlier source still in dst (C:a=b,c) */
+  if (src->refill != fat_file_read || dst->refill != fat_file_write ||
+      src->recordlen || dst->recordlen || dst->position != 2)
+    return 2;
+
+  /* the largest run of free buffers, at least two */
+  for (i = 0; i < CONFIG_BUFFER_COUNT; i++) {
+    run = buffers[i].allocated ? 0 : run + 1;
+    if (run > best) {
+      best  = run;
+      start = i + 1 - run;
+    }
+  }
+  if (best < 2)
+    return 2;
+
+  /* what the open read already, then the rest */
+  len = src->lastused - src->position + 1;
+  res = f_write(&dst->pvt.fat.fh, src->data + src->position, len, &done);
+  if (res == FR_OK && done == len && !src->sendeoi) {
+    len = best * 256;
+    do {
+      res = f_read(&src->pvt.fat.fh, buffers[start].data, len, &done);
+      if (res != FR_OK)
+        break;
+      len = done;
+      res = f_write(&dst->pvt.fat.fh, buffers[start].data, len, &done);
+    } while (res == FR_OK && done == len && len == best * 256);
+  }
+
+  if (res != FR_OK) {
+    parse_error(res, 0);
+    return 1;
+  }
+  if (done != len) {
+    set_error(ERROR_DISK_FULL);
+    return 1;
+  }
+
+  /* the destination buffer is empty at the end of the file */
+  dst->fptr = dst->pvt.fat.fh.fptr - dst->pvt.fat.headersize;
+  return 0;
+}
+#endif
+
 /* ------------------------------------------------------------------------- */
 /*  Internal handlers for the various operations                             */
 /* ------------------------------------------------------------------------- */
+
+#ifdef CONFIG_CVT
+/* Raw read access for the CVT layer, no interpretation of the content */
+static uint8_t fat_peek(void *ctx, uint16_t offset, uint8_t *dst, uint8_t len) {
+  UINT bytesread;
+
+  if (f_lseek((FIL *)ctx, offset) != FR_OK)
+    return 1;
+  if (f_read((FIL *)ctx, dst, len, &bytesread) != FR_OK || bytesread != len)
+    return 1;
+
+  return 0;
+}
+
+/* Raw write access for the CVT layer, no interpretation of the content */
+static uint8_t fat_poke(void *ctx, uint16_t offset, const uint8_t *src, uint8_t len) {
+  UINT byteswritten;
+
+  if (f_lseek((FIL *)ctx, offset) != FR_OK)
+    return 1;
+  if (f_write((FIL *)ctx, src, len, &byteswritten) != FR_OK || byteswritten != len)
+    return 1;
+
+  return 0;
+}
+#endif
+
+#ifdef CONFIG_CVT
+/**
+ * fat_cvt_record_read - refill-callback for a VLIR record of a stored CVT
+ * @buf: target buffer
+ *
+ * Like fat_file_read, but stops at the end of the record. In this mode
+ * buf->fptr holds the number of bytes of the record not read yet (it is
+ * not needed for anything else here, and pvt.fat has no room for it
+ * without making every buffer bigger).
+ */
+static uint8_t fat_cvt_record_read(buffer_t *buf) {
+  UINT len, bytesread;
+
+  len = buf->fptr > 254 ? 254 : buf->fptr;
+  if (f_read(&buf->pvt.fat.fh, buf->data+2, len, &bytesread) != FR_OK) {
+    parse_error(FR_RW_ERROR, 1);
+    free_buffer(buf);
+    return 1;
+  }
+
+  /* the bus protocol can't handle 0 bytes (a truncated file) */
+  if (bytesread == 0) {
+    bytesread = 1;
+    buf->data[2] = 13;
+  }
+
+  buf->fptr    -= bytesread > buf->fptr ? buf->fptr : bytesread;
+  buf->position = 2;
+  buf->lastused = bytesread + 1;
+  buf->sendeoi  = (bytesread < len || buf->fptr == 0);
+  return 0;
+}
+
+/**
+ * fat_cvt_seek - seek-callback of a ,V channel on a stored CVT
+ * @buf  : buffer of the channel
+ * @pos  : offset from the P command
+ * @index: offset within the record
+ *
+ * A VLIR file has at most 127 records, so P with an offset below 128
+ * selects a record: From now on the channel delivers only its data, the
+ * last byte with EOI. From 128 on it is a position in the stored file as
+ * before (fat_file_seek), which also ends the record mode. Positions in the
+ * first 128 bytes are no loss: they are in the signature block.
+ * 64: the file is no VLIR CVT, 50: the record does not exist. After an
+ * error the channel delivers a single CR.
+ */
+static uint8_t fat_cvt_seek(buffer_t *buf, uint32_t pos, uint8_t index) {
+  uint32_t offset;
+
+  if (pos >= 128) {
+    buf->refill = fat_file_read;
+    return fat_file_seek(buf, pos, index);
+  }
+
+  if (cvt_record(fat_peek, &buf->pvt.fat.fh, pos, &offset, &buf->fptr)) {
+    buf->data[2]  = 13;
+    buf->position = 2;
+    buf->lastused = 2;
+    buf->sendeoi  = 1;
+    buf->read     = 1;
+    return 1;
+  }
+
+  if (f_lseek(&buf->pvt.fat.fh, offset) != FR_OK) {
+    parse_error(FR_RW_ERROR, 1);
+    return 1;
+  }
+
+  buf->refill = fat_cvt_record_read;
+  buf->read   = 1;
+  return fat_cvt_record_read(buf);
+}
+#endif
 
 /**
  * fat_open_read - opens a file for reading
  * @path  : path of the file
  * @dent  : pointer to cbmdirent with name of the file
  * @buf   : buffer to be used
- * @modify: Flags if file should be opened in read/write mode
+ * @modify: Flags if file should be opened in read/write mode; with
+ *          CONFIG_CVT this is a mask of OPENFLAG_MODIFY and OPENFLAG_CVT
  *
  * This functions opens a file in the FAT filesystem for reading and sets up
  * buf to access it.
+ *
+ * With OPENFLAG_CVT the data delivered is a CVT stream: A stored CVT is
+ * delivered as it is, for any other file the CVT layer builds a signature
+ * block that becomes the first block of the stream. Without the flag, a
+ * stored CVT delivers only its data, like a real drive would.
  */
+#ifdef CONFIG_CVT
+void fat_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t flags) {
+  uint8_t modify;
+  /* A record selected at the open: opened as with ,V, then positioned */
+  uint8_t record = RECSEL_NONE;
+
+  if (flags & OPENFLAG_RECORD) {
+    record = flags & OPENFLAG_RECNUM;
+    flags  = OPENFLAG_CVT;
+  }
+  modify = flags & OPENFLAG_MODIFY;
+#else
 void fat_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t modify) {
+#endif
   FRESULT res;
   uint8_t *name;
   uint8_t mode;
 
+#ifdef CONFIG_CVT
+  if (dent->pvt.fat.realname[0]) {
+    name = dent->pvt.fat.realname;
+  } else {
+    /* only convert if the name is used, a CVT header needs the PETSCII name */
+    pet2asc(dent->name);
+    name = dent->name;
+  }
+#else
   pet2asc(dent->name);
   if (dent->pvt.fat.realname[0])
     name = dent->pvt.fat.realname;
   else
     name = dent->name;
+#endif
 
   if (!modify)
     mode = FA_READ | FA_OPEN_EXISTING;
   else
     mode = FA_READ | FA_WRITE | FA_OPEN_ALWAYS;
 
-  partition[path->part].fatfs.cdir = path->dir.fat;
+  partition[path->part].fatfs->cdir = path->dir.fat;
 
   while (1) {
-    res = f_open(&partition[path->part].fatfs,&buf->pvt.fat.fh, name, mode);
+    res = f_open(partition[path->part].fatfs,&buf->pvt.fat.fh, name, mode);
     if (res == FR_OK)
       break;
 
@@ -1000,6 +1231,19 @@ void fat_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t modif
     f_lseek(&buf->pvt.fat.fh, P00_HEADER_SIZE);
     buf->pvt.fat.headersize = P00_HEADER_SIZE;
   }
+#ifdef CONFIG_CVT
+  else if (dent->opstype == OPSTYPE_FAT_CVT && !(flags & OPENFLAG_CVT)) {
+    /* A stored CVT without the CVT flag: skip to the data */
+    uint16_t offset = cvt_data_offset(fat_peek, &buf->pvt.fat.fh);
+
+    if (offset == 0) {
+      f_close(&buf->pvt.fat.fh);
+      return;
+    }
+    f_lseek(&buf->pvt.fat.fh, offset);
+    buf->pvt.fat.headersize = offset;
+  }
+#endif
 
   buf->read      = 1;
   buf->write     = (mode & FA_WRITE) != 0;
@@ -1007,9 +1251,64 @@ void fat_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t modif
   buf->cleanup   = fat_file_close;
   buf->refill    = modify == 0 ? fat_file_read : fat_file_modify;
   buf->seek      = fat_file_seek;
+#ifdef CONFIG_CVT
+  /* a stored CVT on a ,V channel: P can select a VLIR record */
+  if ((flags & OPENFLAG_CVT) && dent->opstype == OPSTYPE_FAT_CVT)
+    buf->seek    = fat_cvt_seek;
+#endif
 
   stick_buffer(buf);
   mark_buffer_clean(buf);
+
+#ifdef CONFIG_CVT
+  if ((flags & OPENFLAG_CVT) && dent->opstype != OPSTYPE_FAT_CVT) {
+    uint8_t recordlen = 0;
+
+    /* only a stored CVT can have VLIR records */
+    if (record != RECSEL_NONE) {
+      set_error(ERROR_FILE_TYPE_MISMATCH);
+      f_close(&buf->pvt.fat.fh);
+      buf->read = 0;             /* not open: the caller frees it */
+      unstick_buffer(buf);
+      return;
+    }
+
+    /* A REL file: its header ends with the record length, the records */
+    /* follow. That is the same for x00 files and for the others.      */
+    if ((dent->typeflags & TYPE_MASK) == TYPE_REL) {
+      UINT bytesread;
+
+      if (dent->opstype != OPSTYPE_FAT_X00)
+        buf->pvt.fat.headersize = 1;
+      f_lseek(&buf->pvt.fat.fh, buf->pvt.fat.headersize - 1);
+      f_read(&buf->pvt.fat.fh, &recordlen, 1, &bytesread);
+    }
+
+    /* Not a CVT: The first block of the stream is a signature block, the */
+    /* file follows with the normal refill. Offsets of the file no longer */
+    /* match the stream, so the seek callback is not usable.              */
+    cvt_make_header(dent, buf, recordlen);
+    buf->seek = NULL;
+
+    /* nothing follows the signature block of an empty file */
+    if (f_size(&buf->pvt.fat.fh) == buf->pvt.fat.headersize)
+      buf->sendeoi = 1;
+    return;
+  }
+#endif
+
+#ifdef CONFIG_CVT
+  /* the selected record instead of the first block; if that fails, */
+  /* so does the open (error 50/64 is set)                            */
+  if (record != RECSEL_NONE) {
+    if (fat_cvt_seek(buf, record, 0)) {
+      f_close(&buf->pvt.fat.fh);
+      buf->read = 0;             /* not open: the caller frees it */
+      unstick_buffer(buf);
+    }
+    return;
+  }
+#endif
 
   /* Call fat_file_read once for the first block of data */
   fat_file_read(buf);
@@ -1051,9 +1350,9 @@ FRESULT create_file(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
 #endif
   }
 
-  partition[path->part].fatfs.cdir = path->dir.fat;
+  partition[path->part].fatfs->cdir = path->dir.fat;
 
-  res = f_open(&partition[path->part].fatfs, &buf->pvt.fat.fh,
+  res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh,
                name, FA_WRITE | FA_CREATE_NEW | (recordlen ? FA_READ : 0));
   while (x00ext != NULL && res == FR_EXIST) {
     /* File exists, increment extension */
@@ -1065,7 +1364,7 @@ FRESULT create_file(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
         break;
     }
 
-    res = f_open(&partition[path->part].fatfs, &buf->pvt.fat.fh,
+    res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh,
                  name, FA_WRITE | FA_CREATE_NEW | (recordlen ? FA_READ : 0));
   }
 
@@ -1107,14 +1406,15 @@ FRESULT create_file(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
  *
  * This function opens a file in the FAT filesystem for writing and sets up
  * buf to access it. type is ignored here because FAT has no equivalent of
- * file types.
+ * file types, except for TYPE_CVT: That file gets the extension .CVT. What
+ * is written is not checked, it is assumed to be a CVT.
  */
 void fat_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf, uint8_t append) {
   FRESULT res;
 
   if (append) {
-    partition[path->part].fatfs.cdir = path->dir.fat;
-    res = f_open(&partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_WRITE | FA_OPEN_EXISTING);
+    partition[path->part].fatfs->cdir = path->dir.fat;
+    res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_WRITE | FA_OPEN_EXISTING);
     if (dent->opstype == OPSTYPE_FAT_X00)
       /* It's a [PSUR]00 file */
       buf->pvt.fat.headersize = P00_HEADER_SIZE;
@@ -1136,6 +1436,12 @@ void fat_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
   buf->refill    = fat_file_write;
   buf->seek      = fat_file_seek;
 
+#ifdef CONFIG_CVT
+  /* A CVT is written in one go, there is no position in it */
+  if (type == TYPE_CVT)
+    buf->seek = NULL;
+#endif
+
   /* If no data is written the file should end up with a single 0x0d byte */
   buf->data[2] = 13;
 }
@@ -1156,13 +1462,21 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
   FRESULT res;
   UINT bytesread;
 
+#ifdef CONFIG_CVT
+  /* A REL CVT is not a REL file, it can only be read with OPENFLAG_CVT */
+  if (dent->opstype == OPSTYPE_FAT_CVT) {
+    set_error(ERROR_FILE_TYPE_MISMATCH);
+    return;
+  }
+#endif
+
   if(!mode) {
     res = create_file(path, dent, TYPE_REL, buf, length);
     bytesread = 1;
     ops_scratch[0] = length;
   } else {
-    partition[path->part].fatfs.cdir = path->dir.fat;
-    res = f_open(&partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_WRITE | FA_READ | FA_OPEN_EXISTING);
+    partition[path->part].fatfs->cdir = path->dir.fat;
+    res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_WRITE | FA_READ | FA_OPEN_EXISTING);
     if (res == FR_OK) {
       if (dent->opstype == OPSTYPE_FAT_X00) {
         res = f_lseek(&buf->pvt.fat.fh, P00_RECORDLEN_OFFSET);
@@ -1200,7 +1514,7 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
 uint8_t fat_opendir(dh_t *dh, path_t *path) {
   FRESULT res;
 
-  res = l_opendir(&partition[path->part].fatfs, path->dir.fat, &dh->dir.fat);
+  res = l_opendir(partition[path->part].fatfs, path->dir.fat, &dh->dir.fat);
   dh->part = path->part;
   if (res != FR_OK) {
     parse_error(res,1);
@@ -1225,6 +1539,9 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
   uint8_t typechar;
 #ifdef CONFIG_XE5
   uint8_t rawtype = 0;
+#endif
+#ifdef CONFIG_CVT
+  uint8_t cvt_candidate = 0;
 #endif
 
   finfo.lfn = ops_scratch;
@@ -1263,6 +1580,8 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
   if (!finfo.lfn[0] ||
       ustrlen(finfo.lfn) > (xe5name ? _MAX_LFN_LENGTH : CBM_NAME_LENGTH+4)) {
 #else
+  const uint8_t braced = 0;
+
   if (!finfo.lfn[0] || ustrlen(finfo.lfn) > CBM_NAME_LENGTH+4) {
 #endif
     nameptr = finfo.fname;
@@ -1285,6 +1604,12 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
           break;
         }
       }
+#ifdef CONFIG_CVT
+      /* 'C' stands for .CVT, no type of its own */
+      if (toupper(nameptr[len-3]) == 'C' && toupper(nameptr[len-2]) == 'V' &&
+          toupper(nameptr[len-1]) == 'T')
+        rawtype = 'C';
+#endif
     }
     fat_to_petscii(nameptr);
   } else
@@ -1305,6 +1630,11 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
     /* Mode 5 takes the type from the stored long name, the 8.3 name keeps only three characters */
     if (xe5name && ext != EXT_IS_X00) {
       ext = EXT_UNKNOWN;
+#ifdef CONFIG_CVT
+      if (rawtype == 'C')
+        ext = EXT_IS_CVT;
+      else
+#endif
       if (rawtype) {
         ext = EXT_IS_TYPE;
         ptr = &rawtype;
@@ -1312,6 +1642,9 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
     }
 #endif
 
+#ifdef CONFIG_CVT
+    cvt_candidate = (ext == EXT_IS_CVT);
+#endif
     if (ext == EXT_IS_X00) {
       /* [PSRU]00 file - try to read the internal name */
       uint8_t *name = p00cache_lookup(dh->part, finfo.clust);
@@ -1324,7 +1657,7 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
         /* read name from file */
         UINT bytesread;
 
-        res = l_opencluster(&partition[dh->part].fatfs, &partition[dh->part].imagehandle, finfo.clust);
+        res = l_opencluster(partition[dh->part].fatfs, &partition[dh->part].imagehandle, finfo.clust);
         if (res != FR_OK)
           goto notp00;
 
@@ -1356,6 +1689,12 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
       uint8_t i = ustrlen(nameptr)-4;
       nameptr[i] = 0;
 
+#ifdef CONFIG_CVT
+    } else if (ext == EXT_IS_CVT && ((globalflags & EXTENSION_HIDING) || braced)) {
+      /* Like the type extensions, a PRG until the content says otherwise */
+      typechar = 'P';
+      nameptr[ustrlen(nameptr)-4] = 0;
+#endif
     } else { /* ext == EXT_UNKNOWN or EXT_IS_TYPE but hiding disabled */
       /* Unknown extension: PRG */
       typechar = 'P';
@@ -1420,6 +1759,10 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
     dent->blocksize = (finfo.fsize+253) / 254;
 
   dent->remainder = finfo.fsize % 254;
+#ifdef CONFIG_MD_CONTAINERS
+  /* XI4 lists a DNP as a directory with its size in tracks */
+  dent->pvt.fat.size64k = (finfo.fsize >> 24) ? 255 : finfo.fsize >> 16;
+#endif
 
   /* Read-Only and hidden flags */
   if (finfo.fattrib & AM_RDO)
@@ -1439,6 +1782,18 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
   dent->date.hour   = finfo.ftime >> 11;
   dent->date.minute = (finfo.ftime >> 5) & 0x3f;
   dent->date.second = (finfo.ftime & 0x1f) << 1;
+
+#ifdef CONFIG_CVT
+  /* The extension only makes it a candidate, the CVT layer looks at the */
+  /* content. If it isn't a CVT the entry stays a normal PRG file.       */
+  if (cvt_candidate) {
+    partition_t *part = &partition[dh->part];
+
+    if (l_opencluster(part->fatfs, &part->imagehandle, finfo.clust) == FR_OK &&
+        !cvt_probe(fat_peek, &part->imagehandle, dent))
+      dent->opstype = OPSTYPE_FAT_CVT;
+  }
+#endif
 
   return 0;
 }
@@ -1463,8 +1818,8 @@ uint8_t fat_delete(path_t *path, cbmdirent_t *dent) {
     name = dent->name;
     pet2asc(name);
   }
-  partition[path->part].fatfs.cdir = path->dir.fat;
-  res = f_unlink(&partition[path->part].fatfs, name);
+  partition[path->part].fatfs->cdir = path->dir.fat;
+  res = f_unlink(partition[path->part].fatfs, name);
 
   update_leds();
 
@@ -1484,7 +1839,7 @@ static void fat_show_image(path_t *path, cbmdirent_t *dent) {
   FILINFO finfo;
 
   finfo.lfn = ops_scratch;
-  if (l_opendir(&partition[path->part].fatfs, path->dir.fat, &dh) == FR_OK) {
+  if (l_opendir(partition[path->part].fatfs, path->dir.fat, &dh) == FR_OK) {
     while (f_readdir(&dh, &finfo) == FR_OK && finfo.fname[0]) {
       if (!ustrcmp(finfo.fname, dent->pvt.fat.realname)) {
 #ifdef CONFIG_XE5
@@ -1520,17 +1875,18 @@ static void fat_show_image(path_t *path, cbmdirent_t *dent) {
 uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
   FRESULT res;
 
-  partition[path->part].fatfs.cdir = path->dir.fat;
+  partition[path->part].fatfs->cdir = path->dir.fat;
 
   /* A NULL dirent (left arrow) moves one directory up */
   if (dent == NULL) {
     DWORD parent;
 
-    /* going up in the root dir is a no-op */
-    if (path->dir.fat == 0)
+    /* going up in the root dir is a no-op, a multi-drive */
+    /* slot cannot leave the directory it is confined to   */
+    if (path->dir.fat == md_root_cluster(path->part))
       return 0;
 
-    res = l_parent(&partition[path->part].fatfs, path->dir.fat, &parent);
+    res = l_parent(partition[path->part].fatfs, path->dir.fat, &parent);
     if (res != FR_OK) {
       parse_error(res,1);
       return 1;
@@ -1541,8 +1897,8 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
   }
 
   if (dent->name[0] == 0) {
-    /* Empty string moves to the root dir */
-    path->dir.fat = 0;
+    /* Empty string moves to the root dir (of the multi-drive slot) */
+    path->dir.fat = md_root_cluster(path->part);
     return 0;
   }
 
@@ -1553,15 +1909,15 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
     /* Changing into a file, could be a mount request */
     if (check_imageext(dent->pvt.fat.realname) != IMG_UNKNOWN) {
       /* D64/M2I mount request */
-      free_multiple_buffers(FMB_USER_CLEAN);
+      free_multiple_buffers(FMB_DEV_USER_CLEAN);
       /* Open image file */
-      res = f_open(&partition[path->part].fatfs,
+      res = f_open(partition[path->part].fatfs,
                    &partition[path->part].imagehandle,
                    dent->pvt.fat.realname, FA_OPEN_EXISTING|FA_READ|FA_WRITE);
 
       /* Try to open read-only if medium or file is read-only */
       if (res == FR_DENIED || res == FR_WRITE_PROTECTED)
-        res = f_open(&partition[path->part].fatfs,
+        res = f_open(partition[path->part].fatfs,
                      &partition[path->part].imagehandle,
                      dent->pvt.fat.realname, FA_OPEN_EXISTING|FA_READ);
 
@@ -1585,6 +1941,11 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
 
       return 0;
     }
+#ifdef CONFIG_MD_CONTAINERS
+    /* XI3/XI4: a container, shown as the list of its partitions */
+    if (md_ctr_enterable(dent->pvt.fat.realname))
+      return md_ctr_enter(path, dent);
+#endif
   }
   return 0;
 }
@@ -1593,7 +1954,7 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
 void fat_mkdir(path_t *path, uint8_t *dirname) {
   FRESULT res;
 
-  partition[path->part].fatfs.cdir = path->dir.fat;
+  partition[path->part].fatfs->cdir = path->dir.fat;
 #ifdef CONFIG_XE5
   if (file_extension_mode == 5) {
     uint8_t len = encode_xe5(dirname);
@@ -1607,7 +1968,7 @@ void fat_mkdir(path_t *path, uint8_t *dirname) {
   } else
 #endif
     pet2asc(dirname);
-  res = f_mkdir(&partition[path->part].fatfs, dirname);
+  res = f_mkdir(partition[path->part].fatfs, dirname);
   parse_error(res,0);
 }
 
@@ -1624,7 +1985,7 @@ static uint8_t fat_getvolumename(uint8_t part, uint8_t *label) {
 
   memset(label, 0, CBM_NAME_LENGTH+1);
 
-  res = l_getlabel(&partition[part].fatfs, label);
+  res = l_getlabel(partition[part].fatfs, label);
   if (res != FR_OK) {
     parse_error(res,1);
     return 1;
@@ -1652,7 +2013,7 @@ uint8_t fat_getdirlabel(path_t *path, uint8_t *label) {
   finfo.lfn = ops_scratch;
   memset(label, ' ', CBM_NAME_LENGTH);
 
-  res = l_opendir(&partition[path->part].fatfs, path->dir.fat, &dh);
+  res = l_opendir(partition[path->part].fatfs, path->dir.fat, &dh);
   if (res != FR_OK)
     goto gl_error;
 
@@ -1662,7 +2023,7 @@ uint8_t fat_getdirlabel(path_t *path, uint8_t *label) {
       break;
     }
     if(finfo.fname[0] == '.' && finfo.fname[1] == '.' && finfo.fname[2] == 0) {
-      if((res = l_opendir(&partition[path->part].fatfs,finfo.clust,&dh)) != FR_OK) // open .. dir.
+      if((res = l_opendir(partition[path->part].fatfs,finfo.clust,&dh)) != FR_OK) // open .. dir.
         break;
       while ((res = f_readdir(&dh, &finfo)) == FR_OK) {
         if(finfo.fname[0] == '\0')
@@ -1720,7 +2081,7 @@ gl_error:
  * Always returns 0 for success.
  */
 uint8_t fat_getid(path_t *path, uint8_t *id) {
-  switch (partition[path->part].fatfs.fs_type) {
+  switch (partition[path->part].fatfs->fs_type) {
   case FS_FAT12:
     *id++ = '1';
     *id++ = '2';
@@ -1745,7 +2106,7 @@ uint8_t fat_getid(path_t *path, uint8_t *id) {
 
 /* Returns the number of free blocks */
 uint16_t fat_freeblocks(uint8_t part) {
-  FATFS *fs = &partition[part].fatfs;
+  FATFS *fs = partition[part].fatfs;
   DWORD clusters;
 
   if (l_getfree(fs, &clusters, 65535) == FR_OK) {
@@ -1789,7 +2150,7 @@ static void fat_readwrite_sector(buffer_t *buf, uint8_t part,
 
   /* since this is fatops, the imagehandle is currently unused       */
   /* (saves a noticable chunk of stack compared to a local variable) */
-  res = f_open(&partition[part].fatfs,
+  res = f_open(partition[part].fatfs,
                &partition[part].imagehandle,
                (const UCHAR *)BOOTSECTOR_FILE,
                mode);
@@ -1857,7 +2218,10 @@ static bool rename_name_fits(const uint8_t *newname) {
  * @newname: new file name
  *
  * This function renames the file in dent in the directory referenced by
- * path to newname.
+ * path to newname. For an x00 file that is the name inside the file, for a
+ * CVT it depends on what the directory shows: The name inside the CVT (the
+ * file is then renamed after it, as far as possible), or just the file with
+ * XEC+.
  */
 static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname);
 
@@ -1893,7 +2257,59 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   exttype_t exttype;
   uint8_t newlen;
 
-  partition[path->part].fatfs.cdir = path->dir.fat;
+  partition[path->part].fatfs->cdir = path->dir.fat;
+
+#ifdef CONFIG_CVT
+  if (dent->opstype == OPSTYPE_FAT_CVT) {
+    partition_t *part = &partition[path->part];
+    uint8_t fsnames = globalflags2 & CVT_FSNAME;
+    FILINFO finfo;
+
+    if (!rename_name_fits(newname))
+      return;
+
+    /* With the names inside (XEC-) the rename is done when the name inside   */
+    /* is changed. The file is only named after it so it can be told in the   */
+    /* other mode or on a PC. That comes second and may fail without making   */
+    /* the rename fail.                                                       */
+    if (!fsnames) {
+      res = f_open(part->fatfs, &part->imagehandle, dent->pvt.fat.realname,
+                   FA_WRITE|FA_OPEN_EXISTING);
+      if (res == FR_OK) {
+        if (cvt_set_name(fat_poke, &part->imagehandle, newname))
+          res = FR_RW_ERROR;
+        if (f_close(&part->imagehandle) != FR_OK)
+          res = FR_RW_ERROR;
+      }
+      if (res != FR_OK) {
+        parse_error(res, 0);
+        return;
+      }
+    }
+
+    /* The file is named after the new name, with the extension that makes  */
+    /* it a CVT. If the FAT can't hold the name, that is an error only if   */
+    /* the name of the file is the name shown.                              */
+    ustrcpy(ops_scratch, newname);
+    build_name(ops_scratch, TYPE_CVT, BN_RENAME);
+    if (!*ops_scratch) {
+      if (fsnames)
+        set_error_ts(ERROR_SYNTAX_JOKER,0,0);
+      return;
+    }
+
+    /* It may have that name already (it differs in case only, or the name  */
+    /* inside was not the name of the file), then there is nothing to do.   */
+    finfo.lfn = NULL;
+    res = f_stat(part->fatfs, ops_scratch, &finfo);
+    if (res != FR_OK || finfo.clust != dent->pvt.fat.cluster) {
+      res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
+      if (res != FR_OK && fsnames)
+        parse_error(res, 0);
+    }
+    return;
+  }
+#endif
 
   if (dent->opstype == OPSTYPE_FAT_X00) {
     uint8_t *x00ext;
@@ -1905,7 +2321,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
 
     p00cache_invalidate();
 
-    res = f_open(&partition[path->part].fatfs, &partition[path->part].imagehandle,
+    res = f_open(partition[path->part].fatfs, &partition[path->part].imagehandle,
                  dent->pvt.fat.realname, FA_WRITE|FA_OPEN_EXISTING);
     if (res != FR_OK) {
       parse_error(res,0);
@@ -1940,7 +2356,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     if (x00ext == NULL || !strcasecmp((char *)ops_scratch, (char *)dent->pvt.fat.realname))
       return;
 
-    res = f_stat(&partition[path->part].fatfs, ops_scratch, &finfo);
+    res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
     while (res == FR_OK) {
       /* The name found is this file, it is named correctly already */
       if (!ustrcmp(finfo.fname, dent->pvt.fat.realname))
@@ -1955,14 +2371,14 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
           break;
       }
 
-      res = f_stat(&partition[path->part].fatfs, ops_scratch, &finfo);
+      res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
     }
 
     /* No free extension left, the file keeps its name */
     if (res == FR_OK)
       return;
 
-    res = f_rename(&partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+    res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
     if (res != FR_OK)
       parse_error(res, 0);
   } else {
@@ -1992,7 +2408,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
         return;
       }
 
-      res = f_rename(&partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+      res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
 #ifdef CONFIG_XE5
     } else if (file_extension_mode == 5) {
       /* Encoded name without type extension */
@@ -2006,11 +2422,11 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
         return;
       }
 
-      res = f_rename(&partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+      res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
 #endif
     } else if (ec_dirname(dent, newname)) {
       /* EC on a directory: the xe5 form of the name */
-      res = f_rename(&partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+      res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
     } else {
       /* Normal rename */
       pet2asc(newname);
@@ -2021,10 +2437,10 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       }
 
       if (dent->pvt.fat.realname[0]) {
-        res = f_rename(&partition[path->part].fatfs, dent->pvt.fat.realname, newname);
+        res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, newname);
       } else {
         pet2asc(dent->name);
-        res = f_rename(&partition[path->part].fatfs, dent->name, newname);
+        res = f_rename(partition[path->part].fatfs, dent->name, newname);
       }
     }
 
@@ -2045,15 +2461,19 @@ void fatops_init(uint8_t preserve_path) {
   FRESULT res;
   uint8_t realdrive,drive,part;
 
+  /* Every partition gets its own volume structure */
+  for (part = 0; part < CONFIG_MAX_PARTITIONS; part++)
+    partition[part].fatfs = &fatvol[part < CONFIG_MAX_VOLUMES ? part : 0];
+
   max_part = 0;
   drive = 0;
   part = 0;
-  while (max_part < CONFIG_MAX_PARTITIONS && drive < MAX_DRIVES) {
+  while (max_part < CONFIG_MAX_VOLUMES && drive < MAX_DRIVES) {
     partition[max_part].fop = &fatops;
 
     /* Map drive numbers in just one place */
     realdrive = map_drive(drive);
-    res=f_mount((realdrive * 16) + part, &partition[max_part].fatfs);
+    res=f_mount((realdrive * 16) + part, partition[max_part].fatfs);
 
     if (!preserve_path)
       partition[max_part].current_dir.fat = 0;
@@ -2103,8 +2523,22 @@ void fatops_init(uint8_t preserve_path) {
  */
 uint8_t image_unmount(uint8_t part) {
   FRESULT res;
+#ifdef CONFIG_MD_CONTAINERS
+  uint8_t owner = md_slot_owner[part];  // MD_NO_SLOT outside a container
 
-  free_multiple_buffers(FMB_USER_CLEAN);
+  if (owner == part) {
+    /* the other partitions of the container first, they use its file */
+    for (uint8_t i = 0; i < MD_MAX_SLOTS; i++) {
+      if (i != part && md_slot_owner[i] == part) {
+        if (partition[i].fop != &fatops)
+          image_unmount(i);
+        md_slot_owner[i] = MD_NO_SLOT;
+      }
+    }
+  }
+#endif
+
+  free_multiple_buffers(FMB_DEV_USER_CLEAN);
 
   /* call D64 unmount function to handle BAM refcounting etc. */
   // FIXME: ops entry?
@@ -2131,6 +2565,15 @@ uint8_t image_unmount(uint8_t part) {
     DS_CDIR(&dirpath);
   }
 #endif
+#ifdef CONFIG_MD_CONTAINERS
+  if (part < MD_MAX_SLOTS)
+    md_ctr_mask &= ~(1U << part);
+  if (owner != MD_NO_SLOT) {
+    md_slot_owner[part] = MD_NO_SLOT;
+    if (owner != part)
+      return 0;               // the file belongs to the owner slot
+  }
+#endif
   res = f_close(&partition[part].imagehandle);
   if (res != FR_OK) {
     parse_error(res,0);
@@ -2151,7 +2594,15 @@ uint8_t image_unmount(uint8_t part) {
  */
 uint8_t image_chdir(path_t *path, cbmdirent_t *dent) {
   if (dent == NULL) {
-    /* Unmount request */
+    /* Unmount request, not for the image a multi-drive slot is */
+    /* confined to: like going up in the root dir, a no-op       */
+    if (md_root_locked(path->part))
+      return 0;
+#ifdef CONFIG_MD_CONTAINERS
+    /* a partition of a container entered with CD: back to its list */
+    if (md_ctr_virtual(path->part))
+      return md_ctr_leave(path->part);
+#endif
     return image_unmount(path->part);
   }
   return 1;
@@ -2172,6 +2623,33 @@ void image_mkdir(path_t *path, uint8_t *dirname) {
   return;
 }
 
+#ifdef CONFIG_MD_CONTAINERS
+/**
+ * image_fil - the open file of a mounted image
+ * @part: partition number
+ *
+ * A partition of a container image uses the file of its owner slot.
+ */
+FIL *image_fil(uint8_t part) {
+  if (md_in_container(part))
+    part = md_slot_owner[part];
+  return &partition[part].imagehandle;
+}
+
+/**
+ * image_size - the size of a mounted image
+ * @part: partition number
+ *
+ * For a partition of a container image this is the size of the
+ * partition, as far as its format uses it.
+ */
+uint32_t image_size(uint8_t part) {
+  if (md_in_container(part))
+    return (uint32_t)md_slot_size[part] << 8;
+  return f_size(&partition[part].imagehandle);
+}
+#endif
+
 /**
  * image_read - Seek to a specified image offset and read data
  * @part  : partition number
@@ -2186,22 +2664,52 @@ void image_mkdir(path_t *path, uint8_t *dirname) {
 uint8_t image_read(uint8_t part, DWORD offset, void *buffer, uint16_t bytes) {
   FRESULT res;
   UINT bytesread;
+  FIL *fil = image_fil(part);
+  uint16_t wanted = bytes;
+
+#ifdef CONFIG_MD_CONTAINERS
+  if (md_in_container(part)) {
+    /* the end of the partition is the end of the image, -1 would  */
+    /* continue where another partition of the file stopped, as an */
+    /* unsigned number it is beyond every partition                */
+    uint32_t size = (uint32_t)md_slot_size[part] << 8;
+
+    if (offset >= size)
+      return 1;
+    if (offset + bytes > size)
+      bytes = size - offset;
+    offset += (uint32_t)md_slot_base[part] << 8;
+  }
+#endif
+
+  /* Reading must never change the file. The image is open for writing, */
+  /* and then f_lseek extends the file up to a target beyond its end,  */
+  /* which an invalid track number in a disk image easily produces.    */
+  /* Read only what exists, as f_lseek does for a read-only file.      */
+  {
+    DWORD start = (offset == (DWORD)-1) ? f_tell(fil) : offset;
+
+    if (start >= f_size(fil))
+      return 1;
+    if (start + bytes > f_size(fil))
+      bytes = f_size(fil) - start;
+  }
 
   if (offset != (DWORD)-1) {
-    res = f_lseek(&partition[part].imagehandle, offset);
+    res = f_lseek(fil, offset);
     if (res != FR_OK) {
       parse_error(res,1);
       return 2;
     }
   }
 
-  res = f_read(&partition[part].imagehandle, buffer, bytes, &bytesread);
+  res = f_read(fil, buffer, bytes, &bytesread);
   if (res != FR_OK) {
     parse_error(res,1);
     return 2;
   }
 
-  if (bytesread != bytes)
+  if (bytesread != wanted)
     return 1;
 
   return 0;
@@ -2222,24 +2730,38 @@ uint8_t image_read(uint8_t part, DWORD offset, void *buffer, uint16_t bytes) {
 uint8_t image_write(uint8_t part, DWORD offset, void *buffer, uint16_t bytes, uint8_t flush) {
   FRESULT res;
   UINT byteswritten;
+  FIL *fil = image_fil(part);
 
   /* Refuse writes to a write protected Dxx image */
   if (partition[part].fop == &d64ops &&
       ((partition[part].imagetype & D64_IS_READONLY) ||
-       !(partition[part].imagehandle.flag & FA_WRITE))) {
+       !(fil->flag & FA_WRITE))) {
     set_error(ERROR_WRITE_PROTECT);
     return 2;
   }
 
+#ifdef CONFIG_MD_CONTAINERS
+  if (md_in_container(part)) {
+    /* a partition cannot grow into the next one */
+    uint32_t size = (uint32_t)md_slot_size[part] << 8;
+
+    if (offset >= size || offset + bytes > size) {
+      set_error(ERROR_IMAGE_INVALID);
+      return 2;
+    }
+    offset += (uint32_t)md_slot_base[part] << 8;
+  }
+#endif
+
   if (offset != (DWORD)-1) {
-    res = f_lseek(&partition[part].imagehandle, offset);
+    res = f_lseek(fil, offset);
     if (res != FR_OK) {
       parse_error(res,1);
       return 2;
     }
   }
 
-  res = f_write(&partition[part].imagehandle, buffer, bytes, &byteswritten);
+  res = f_write(fil, buffer, bytes, &byteswritten);
   if (res != FR_OK) {
     parse_error(res,0);
     return 2;
@@ -2249,7 +2771,7 @@ uint8_t image_write(uint8_t part, DWORD offset, void *buffer, uint16_t bytes, ui
     return 1;
 
   if (flush)
-    f_sync(&partition[part].imagehandle);
+    f_sync(fil);
 
   return 0;
 }
@@ -2324,9 +2846,9 @@ static uint8_t check_free(uint8_t part, uint32_t need) {
   FRESULT res;
   DWORD have;
 
-  need = need / (512 * partition[part].fatfs.csize) + 1;
+  need = need / (512 * partition[part].fatfs->csize) + 1;
 
-  res = l_getfree(&partition[part].fatfs, &have, need);
+  res = l_getfree(partition[part].fatfs, &have, need);
   if (res != FR_OK) {
     parse_error(res,0);
     return 2;
@@ -2387,7 +2909,7 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
     }
   }
 
-  partition[path->part].fatfs.cdir = path->dir.fat;
+  partition[path->part].fatfs->cdir = path->dir.fat;
   /* ops_scratch contains the filename for the image */
 #ifdef CONFIG_XE5
   if (file_extension_mode == 5) {
@@ -2411,7 +2933,7 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
 #endif
     pet2asc(ops_scratch);
 
-  res = f_open(&partition[path->part].fatfs,
+  res = f_open(partition[path->part].fatfs,
                &partition[path->part].imagehandle,
                ops_scratch, FA_OPEN_EXISTING|FA_READ|FA_WRITE);
   if (res == FR_NO_FILE) { // image file doesn't exists, create it
@@ -2425,6 +2947,11 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
       case IMG_IS_D41:
         fsize = D41_SIZE;
         break;
+#ifdef CONFIG_D67
+      case IMG_IS_D67:
+        fsize = 176640;
+        break;
+#endif
       case IMG_IS_D71:
         fsize = D71_SIZE;
         break;
@@ -2462,7 +2989,7 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
       return;
     }
 
-    res = f_open(&partition[path->part].fatfs,
+    res = f_open(partition[path->part].fatfs,
                  &partition[path->part].imagehandle,
                  ops_scratch, FA_CREATE_NEW|FA_READ|FA_WRITE);
     created = 1;
@@ -2543,8 +3070,8 @@ static void fat_set_attrib(path_t *path, cbmdirent_t *dent, uint8_t mask, uint8_
     name = dent->name;
     pet2asc(name);
   }
-  partition[path->part].fatfs.cdir = path->dir.fat;
-  res = f_chmod(&partition[path->part].fatfs, name, fattr, fmask);
+  partition[path->part].fatfs->cdir = path->dir.fat;
+  res = f_chmod(partition[path->part].fatfs, name, fattr, fmask);
 
   update_leds();
 
@@ -2556,7 +3083,47 @@ static void fat_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype) {
   FRESULT  res;
   FILINFO  finfo;
 
-  partition[path->part].fatfs.cdir = path->dir.fat;
+#ifdef CONFIG_CVT
+  /* EC:name,C/G: a stored CVT is already the form a GEOS file has on FAT */
+  if (newtype & CHTYPE_CONVERT) {
+    set_error(ERROR_SYNTAX_UNABLE);
+    return;
+  }
+
+  /* The type inside the file: only a CVT has one, it is a byte of the     */
+  /* signature block. For all other files the flag means nothing.          */
+  if (newtype & CHTYPE_INNER) {
+    newtype &= (uint8_t)~CHTYPE_INNER;
+
+    if (dent->opstype == OPSTYPE_FAT_CVT && newtype != TYPE_CVT) {
+      partition_t *part = &partition[path->part];
+
+      part->fatfs->cdir = path->dir.fat;
+      res = f_open(part->fatfs, &part->imagehandle, dent->pvt.fat.realname,
+                   FA_READ|FA_WRITE|FA_OPEN_EXISTING);
+      if (res == FR_OK) {
+        uint8_t err = cvt_set_type(fat_peek, fat_poke, &part->imagehandle, newtype);
+
+        if (err == 1)
+          res = FR_RW_ERROR;
+        if (f_close(&part->imagehandle) != FR_OK && err == 0)
+          res = FR_RW_ERROR;
+      }
+      if (res != FR_OK)
+        parse_error(res, 0);
+      return;
+    }
+  }
+
+  /* x00 files can not be CVTs, the header is in the way. build_name would */
+  /* make a .C00 of it.                                                    */
+  if (newtype == TYPE_CVT && dent->opstype == OPSTYPE_FAT_X00) {
+    set_error(ERROR_FILE_TYPE_MISMATCH);
+    return;
+  }
+#endif
+
+  partition[path->part].fatfs->cdir = path->dir.fat;
   p00cache_invalidate();
 
   ustrcpy(ops_scratch, dent->name);
@@ -2566,7 +3133,7 @@ static void fat_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype) {
     x00ext = build_name(ops_scratch, newtype, BN_X00RENAME) - 1;
 
     /* Find a free sequence number */
-    res = f_stat(&partition[path->part].fatfs, ops_scratch, &finfo);
+    res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
     while (res == FR_OK) {
       *x00ext += 1;
       if (*x00ext == '9'+1) {
@@ -2577,14 +3144,14 @@ static void fat_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype) {
           return;
         }
       }
-      res = f_stat(&partition[path->part].fatfs, ops_scratch, &finfo);
+      res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
     }
   }
   else
      x00ext = build_name(ops_scratch, newtype, BN_RENAME);
 
   set_dirty_led(1);
-  res = f_rename(&partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+  res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
   update_leds();
 
   if (res != FR_OK)
@@ -2657,6 +3224,13 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     /* Does the target representation require an x00 header?
        build_name() tells us by returning a non-NULL x00 extension. */
     ustrcpy(ops_scratch, newname);
+#ifdef CONFIG_CVT
+    /* A CVT is the same in every mode and never an x00 file, whatever type */
+    /* its entry has: the entry says if it is one.                          */
+    if (dent->opstype == OPSTYPE_FAT_CVT)
+      x00ext = build_name(ops_scratch, TYPE_CVT, 0);
+    else
+#endif
     x00ext = build_name(ops_scratch, dent->typeflags & TYPE_MASK, 0);
     needs_copy = x00ext != NULL;
   }
@@ -2677,9 +3251,13 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     UINT read_count, write_count;
     uint8_t copy_buffer[128];
 
-    partition[path->part].fatfs.cdir = path->dir.fat;
+    partition[path->part].fatfs->cdir = path->dir.fat;
     if (x00ext) {
-      res = f_stat(&partition[path->part].fatfs, ops_scratch, &finfo);
+      /* the new name goes into the header */
+      if (!rename_name_fits(newname))
+        return;
+
+      res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
       while (res == FR_OK) {
         *x00ext += 1;
         if (*x00ext == '9'+1) {
@@ -2690,7 +3268,7 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
             return;
           }
         }
-        res = f_stat(&partition[path->part].fatfs, ops_scratch, &finfo);
+        res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
       }
       if (res != FR_NO_FILE) {
         parse_error(res, 0);
@@ -2708,11 +3286,11 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
 
     p00cache_invalidate();
     set_dirty_led(1);
-    res = f_open(&partition[path->part].fatfs, &partition[path->part].imagehandle,
+    res = f_open(partition[path->part].fatfs, &partition[path->part].imagehandle,
                  dent->pvt.fat.realname, FA_READ | FA_OPEN_EXISTING);
     if (res != FR_OK) goto copy_error;
 
-    res = f_open(&partition[path->part].fatfs, &destination,
+    res = f_open(partition[path->part].fatfs, &destination,
                  ops_scratch, FA_WRITE | FA_CREATE_NEW);
     if (res != FR_OK) {
       f_close(&partition[path->part].imagehandle);
@@ -2723,7 +3301,7 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       /* The x00 header contains the original Commodore name. */
       memset(copy_buffer, 0, P00_HEADER_SIZE);
       ustrcpy_P(copy_buffer, p00marker);
-      memcpy(copy_buffer + P00_CBMNAME_OFFSET, dent->name, CBM_NAME_LENGTH);
+      ustrncpy(copy_buffer + P00_CBMNAME_OFFSET, newname, CBM_NAME_LENGTH);
       res = f_write(&destination, copy_buffer, P00_HEADER_SIZE, &write_count);
       if (res == FR_OK && write_count != P00_HEADER_SIZE) res = FR_RW_ERROR;
     } else {
@@ -2750,11 +3328,11 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       if (res == FR_OK) res = close_res;
     }
     if (res != FR_OK) {
-      f_unlink(&partition[path->part].fatfs, ops_scratch);
+      f_unlink(partition[path->part].fatfs, ops_scratch);
       goto copy_error;
     }
 
-    res = f_unlink(&partition[path->part].fatfs, dent->pvt.fat.realname);
+    res = f_unlink(partition[path->part].fatfs, dent->pvt.fat.realname);
     if (res != FR_OK) goto copy_error;
     update_leds();
     set_error(ERROR_OK);
@@ -2789,6 +3367,227 @@ copy_done:
     set_error_led(0);
   }
 }
+
+#ifdef CONFIG_EINFO
+/* ------------------------------------------------------------------------- */
+/*  E?: what a file is on FAT                                                */
+/* ------------------------------------------------------------------------- */
+
+#ifndef CONFIG_EINFO_WITHOUT_NAMES
+/* A physical (ASCII) FAT name as PETSCII, after a ':'. ~ becomes * and */
+/* anything that is no ASCII ? (none of them can be in a FAT name).     */
+static uint8_t *put_fatname(uint8_t *out, const uint8_t *name) {
+  uint8_t c;
+
+  *out++ = ':';
+  while ((c = *name++)) {
+    if (c >= 0x80)
+      c = '?';
+    else if (c == '~')
+      c = '*';
+    else if (c >= 'a' && c <= 'z')
+      c -= 0x20;
+    else if (c >= 'A' && c <= 'Z')
+      c += 0x80;
+    *out++ = c;
+  }
+  return out;
+}
+
+/* a equals the first len characters of b (and has len characters) */
+static uint8_t fatname_eq(const uint8_t *a, const uint8_t *b, uint8_t len, uint8_t nocase) {
+  uint8_t x, y;
+
+  while (len--) {
+    x = *a++;
+    y = *b++;
+    if (nocase) {
+      x = toupper(x);
+      y = toupper(y);
+    }
+    if (x != y || !x)
+      return 0;
+  }
+  return *a == 0;
+}
+
+/* The name has a type extension (.PRG/.SEQ/.USR/.REL/.CVT, any case) */
+static uint8_t has_type_ext(const uint8_t *name) {
+  uint8_t e[5], *ext, i;
+
+  ext = ustrrchr(name, '.');
+  if (ext == NULL || ustrlen(ext) != 4)
+    return 0;
+  for (i = 0; i < 5; i++)
+    e[i] = toupper(ext[i]);
+  i = check_extension(e, &ext);
+  return i == EXT_IS_TYPE
+#ifdef CONFIG_CVT
+      || i == EXT_IS_CVT
+#endif
+    ;
+}
+
+/* The names part of E? on FAT, appended at p: physical names, NK, N/A */
+static uint8_t describe_names(path_t *path, cbmdirent_t *dent, uint8_t *typed,
+                              uint8_t *p, exttype_t et, uint8_t isdir) {
+  partition_t *part = &partition[path->part];
+  uint8_t *sfn = dent->pvt.fat.realname;
+  uint8_t *tmp = p + 120;        /* build_name needs up to 46 bytes */
+  uint8_t *phys;
+#ifdef CONFIG_XE5
+  uint8_t xe5 = (file_extension_mode == 5);
+#else
+  const uint8_t xe5 = 0;
+#endif
+  uint8_t haslfn, canon, len;
+  FILINFO finfo;
+  DIRC dc;
+  FRESULT res;
+
+  /* The LFN, if there is one: dent only has the 8.3 name. f_stat does */
+  /* not return a LFN, only f_readdir does: look for the 8.3 name.      */
+  res = l_opendir(part->fatfs, path->dir.fat, &dc);
+  finfo.lfn = ops_scratch;
+  while (res == FR_OK) {
+    res = f_readdir(&dc, &finfo);
+    if (res == FR_OK && !finfo.fname[0])
+      res = FR_NO_FILE;
+    if (res == FR_OK && !ustrcmp(finfo.fname, sfn))
+      break;
+  }
+  if (res != FR_OK) {
+    parse_error(res, 1);
+    return 1;
+  }
+  haslfn = (ops_scratch[0] != 0);
+  phys   = haslfn ? ops_scratch : sfn;
+
+  p = put_fatname(p, phys);
+  if (haslfn && !fatname_eq(ops_scratch, sfn, ustrlen(sfn), 1))
+    p = put_fatname(p, sfn);
+
+  /* Is it the name sd2iec would make? */
+  if (et == EXT_IS_X00
+#ifdef CONFIG_CVT
+      /* XEC-: the name shown is the one inside the CVT, not the file's */
+      || (dent->opstype == OPSTYPE_FAT_CVT && !(globalflags2 & CVT_FSNAME))
+#endif
+     ) {
+    canon = 2;
+  } else if (!haslfn && !xe5) {
+    /* The name matched modulo case. Upper case would need a LFN. */
+    canon = 1;
+    while (*typed) {
+      uint8_t c = *typed++;
+      if ((c >= 0xc1 && c <= 0xda) || (c >= 0x61 && c <= 0x7a))
+        canon = 0;
+    }
+  } else if (xe5 && !isdir && !has_type_ext(phys)) {
+    canon = 0;                   /* xe5 always writes a type extension */
+  } else {
+    ustrcpy(tmp, dent->name);
+    build_name(tmp, 0, BN_RENAME); /* no type, no x00: no extension */
+    len = ustrlen(phys);
+    canon = *tmp &&
+      (fatname_eq(tmp, phys, len, xe5) ||
+       (has_type_ext(phys) && fatname_eq(tmp, phys, len - 4, xe5)));
+  }
+
+  if (canon == 0)
+    ustrcpy_P(p, PSTR(":NK"));
+  else if (canon == 2)
+    ustrcpy_P(p, PSTR(":N/A"));
+  else
+    *p = 0;
+
+  return 0;
+}
+#endif /* !CONFIG_EINFO_WITHOUT_NAMES */
+
+/**
+ * fat_describe - what a file is on FAT, for E?
+ * @path : path of the file
+ * @dent : directory entry of the file
+ * @typed: the name as it was given in the command
+ * @out  : the text goes here (at least 256 bytes)
+ *
+ * The text is <kind>:<LFN>[:<8.3>][:NK|:N/A]. Kind is the type extension
+ * (PRG/SEQ/USR/REL), NOTYPE (none: a PRG), X00, CVT with SEQ/VLIR/REL,
+ * V1/V2 and I (INFO block), CVT? (.CVT that is no CVT) or DIR. The names
+ * are the physical ones (8.3 only if there is no LFN or it differs).
+ * NK: the name is not the one sd2iec would make (build_name without type
+ * and x00, modulo a type extension; .prg may be implicit, with xe5 a file
+ * needs one). Without LFN only the case can be wrong: 8.3 can only hold
+ * PETSCII lower case. x00 is N/A, every system has its own idea there, as
+ * is a CVT with XEC- (the name shown is the one inside).
+ * With CONFIG_EINFO_WITHOUT_NAMES only the kind is given.
+ * Returns 0 on success, non-zero if the file can't be examined.
+ */
+uint8_t fat_describe(path_t *path, cbmdirent_t *dent, uint8_t *typed, uint8_t *out) {
+  partition_t *part = &partition[path->part];
+  uint8_t *sfn = dent->pvt.fat.realname;
+  uint8_t *ext;
+  uint8_t isdir = (dent->typeflags & EXT_TYPE_MASK) == TYPE_DIR;
+  exttype_t et;
+#ifdef CONFIG_CVT
+  FRESULT res;
+#endif
+
+  part->fatfs->cdir = path->dir.fat;
+
+  /* The kind first: the CVT layer uses ops_scratch, the LFN goes there */
+  et = check_extension(sfn, &ext);
+  if (isdir) {
+    ustrcpy_P(out, PSTR("DIR"));
+  } else if (et == EXT_IS_X00) {
+    ustrcpy_P(out, PSTR("X00"));
+#ifdef CONFIG_CVT
+  } else if (dent->opstype == OPSTYPE_FAT_CVT) {
+    uint8_t f;
+    uint8_t *p;
+
+    res = f_open(part->fatfs, &part->imagehandle, sfn, FA_READ | FA_OPEN_EXISTING);
+    if (res != FR_OK) {
+      parse_error(res, 1);
+      return 1;
+    }
+    f = cvt_info(fat_peek, &part->imagehandle);
+    f_close(&part->imagehandle);
+
+    p = out;
+    ustrcpy_P(p, PSTR("CVT "));
+    p += 4;
+    if (f & CVTINFO_REL)
+      ustrcpy_P(p, PSTR("REL"));
+    else if (f & CVTINFO_VLIR)
+      ustrcpy_P(p, PSTR("VLIR"));
+    else
+      ustrcpy_P(p, PSTR("SEQ"));
+    p += ustrlen(p);
+    ustrcpy_P(p, (f & CVTINFO_V2) ? PSTR(" V2") : PSTR(" V1"));
+    if (f & CVTINFO_INFO)
+      ustrcpy_P(p + 3, PSTR(" I"));
+  } else if (et == EXT_IS_CVT) {
+    ustrcpy_P(out, PSTR("CVT?"));
+#endif
+  } else if (et == EXT_IS_TYPE) {
+    out[0] = ext[0];
+    out[1] = ext[1];
+    out[2] = ext[2];
+    out[3] = 0;
+  } else {
+    ustrcpy_P(out, PSTR("NOTYPE"));
+  }
+
+#ifndef CONFIG_EINFO_WITHOUT_NAMES
+  return describe_names(path, dent, typed, out + ustrlen(out), et, isdir);
+#else
+  (void)typed;
+  return 0;
+#endif
+}
+#endif
 
 const PROGMEM fileops_t fatops = {  // These should be at bottom, to be consistent with d64ops and m2iops
   &fat_open_read,

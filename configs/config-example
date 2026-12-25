@@ -236,6 +236,44 @@ CONFIG_DISPLAY_BUFFER_SIZE=40
 # (without it XE5 is refused and the name buffers are smaller)
 CONFIG_XE5=y
 
+# GEOS CVT container support
+# Files named *.CVT with a valid CVT signature are listed with the name, type
+# and size of the original GEOS file. Opening them normally delivers only the
+# data of a sequential GEOS file (VLIR is rejected), like a real drive would.
+# The open mode V (e.g. OPEN 2,8,2,"NAME,V") delivers the file as a CVT
+# stream. Files that are not CVTs get a CVT signature block in front.
+# Does not fit into an ATmega644P.
+#CONFIG_CVT=y
+
+# Command log, a debugging aid
+# XK+ appends every command, OPEN and CLOSE with the answer of the error
+# channel to CMDLOG.TXT in the root directory of partition 0, XK- stops it.
+# Off at power-on.
+#CONFIG_CMD_LOG=y
+
+# Drive identity
+# M-R answers as a 1541/1571/1581 on a D64/D71/D81, with one XR rom file
+# per drive type (XR1541:name etc.), XR=1581 forces an identity.
+#CONFIG_MD_IDENT=y
+
+# Multiple drives: several bus addresses with drives from DRIVES.CFG or XV
+# Needs a pool of partitions and few FAT volumes, e.g. 8 drives on the
+# first two FAT partitions of the card:
+#CONFIG_MAX_PARTITIONS=9
+#CONFIG_MAX_VOLUMES=2
+#CONFIG_MULTIDRIVE=y
+# XW does not write an address change into DRIVES.CFG
+#CONFIG_MD_NO_ADDR_STORE=y
+# Container images (D1M, D2M, D4M, RL) as devices, "10:* = //NAME.D4M"
+#CONFIG_MD_CONTAINERS=y
+# CMD HD images (DHD) as containers too, needs CONFIG_MD_CONTAINERS
+#CONFIG_MD_DHD=y
+# LP devices: an address records everything sent to it, "4:LP = //PRINT/LOG"
+#CONFIG_MD_LP=y
+# D<dst>=<src>: copy the disk image of one drive onto another of the same
+# type and size (the duplicate command of the CBM dual drives)
+#CONFIG_CMD_DUPLICATE=y
+
 # disable SD support
 # (the build system assumes that everything uses SD unless you enable this)
 #CONFIG_NO_SD=y

@@ -34,6 +34,7 @@
 #include "config.h"
 #include "atomic.h"
 #include "buffers.h"
+#include "cmdlog.h"
 #include "d64ops.h"
 #include "diskchange.h"
 #include "diskio.h"
@@ -43,6 +44,8 @@
 #include "fastloader.h"
 #include "fastloader-ll.h"
 #include "fatops.h"
+#include "multidrive.h"
+#include "lp.h"
 #include "flags.h"
 #include "fileops.h"
 #include "filesystem.h"
@@ -99,6 +102,36 @@ uint8_t iec_check_atn(void) {
     } else
       return 0;
 }
+
+#if defined(HAVE_HOTPLUG) && defined(CONFIG_MULTIDRIVE)
+/**
+ * iec_idle_card_change - handle a card change while the bus is idle
+ *
+ * With multi-drive support the bus addresses depend on DRIVES.CFG of
+ * the card, so a card change must be handled before the next command:
+ * waiting for a command to one of the old addresses would leave the
+ * device deaf for the new ones. The ATN interrupt answers the bus
+ * meanwhile. A removed card is handled only once, errors are still
+ * retried when the next command arrives.
+ */
+static void iec_idle_card_change(void) {
+  static uint8_t removal_handled;
+  enum diskstates state = disk_state;
+
+  if (state != DISK_REMOVED)
+    removal_handled = 0;
+  if (state == DISK_CHANGED || (state == DISK_REMOVED && !removal_handled)) {
+    removal_handled = (state == DISK_REMOVED);
+    set_busy_led(1);
+    free_multiple_buffers(FMB_ALL);
+    change_init();
+    filesystem_init(0);
+    update_leds();
+  }
+}
+#else
+#  define iec_idle_card_change() do {} while (0)
+#endif
 
 /* IEC ATN handler (if Dreamload is not used) */
 #ifndef CONFIG_LOADER_DREAMLOAD
@@ -171,7 +204,7 @@ static int16_t iec_getc(void) {
 
         /* If there is a delay before the last bit, the controller uses JiffyDOS */
         if (!(iec_data.iecflags & (JIFFY_ACTIVE|FAST_SERIAL)) && has_timed_out()) {
-          if ((val>>1) < 0x60 && ((val>>1) & 0x1f) == device_address) {
+          if ((val>>1) < 0x60 && md_is_address((val>>1) & 0x1f)) {
             /* If it's for us, notify controller that we support Jiffy too */
             set_data(0);
             delay_us(101); // nlq says 405us, but the code shows only 101
@@ -322,17 +355,34 @@ static uint8_t iec_putc(uint8_t data, const uint8_t with_eoi) {
  */
 static uint8_t iec_listen_handler(const uint8_t cmd) {
   int16_t c;
-  buffer_t *buf;
+  buffer_t *buf = NULL;
+#ifdef CONFIG_MD_LP
+  uint8_t lp = md_is_lp(md_cur);
+#endif
 
   uart_putc('L');
 
-  buf = find_buffer(cmd & 0x0f);
+#ifdef CONFIG_MD_LP
+  if (lp) {
+    /* an LP device takes everything: the secondary address it came */
+    /* with, an OPEN or none at all (LISTEN directly followed by data) */
+    if ((cmd & 0xe0) == 0x20)
+      lp_listen(md_cur, LP_E_NOSA);
+    else if ((cmd & 0xf0) == 0xf0)
+      lp_listen(md_cur, LP_E_OPEN + (cmd & 0x0f));
+    else
+      lp_listen(md_cur, LP_E_DATA + (cmd & 0x0f));
+  } else
+#endif
+  {
+    buf = find_buffer(cmd & 0x0f);
 
-  /* Abort if there is no buffer or it's not open for writing */
-  /* and it isn't an OPEN command                             */
-  if ((buf == NULL || !buf->write) && (cmd & 0xf0) != 0xf0) {
-    uart_putc('c');
-    return 0;
+    /* Abort if there is no buffer or it's not open for writing */
+    /* and it isn't an OPEN command                             */
+    if ((buf == NULL || !buf->write) && (cmd & 0xf0) != 0xf0) {
+      uart_putc('c');
+      return 0;
+    }
   }
 
   if (iec_data.iecflags & FAST_SERIAL) {
@@ -364,6 +414,13 @@ static uint8_t iec_listen_handler(const uint8_t cmd) {
         c = iec_getc();
     }
     if (c < 0) return 1;
+
+#ifdef CONFIG_MD_LP
+    if (lp) {
+      lp_byte(md_cur, c);
+      continue;
+    }
+#endif
 
     if ((cmd & 0x0f) == 0x0f || (cmd & 0xf0) == 0xf0) {
       if (command_length < CONFIG_COMMAND_BUFFER_SIZE)
@@ -638,6 +695,8 @@ void iec_mainloop(void) {
           switch_to_ieee488 = true;
           break;
         }
+        iec_idle_card_change();
+        lp_tick();
         system_sleep();
       }
 
@@ -670,6 +729,8 @@ void iec_mainloop(void) {
           reset_key(KEY_DISPLAY);
         }
         DS_TICK();
+        iec_idle_card_change();
+        lp_tick();
         system_sleep();
       }
       break;
@@ -732,10 +793,12 @@ void iec_mainloop(void) {
         if (iec_data.device_state == DEVICE_TALK)
           iec_data.device_state = DEVICE_IDLE;
         iec_data.bus_state = BUS_ATNFINISH;
-      } else if (cmd == 0x40+device_address) { /* Talk */
+      } else if (md_bus_cmd(cmd, 0x40)) {             /* Talk */
+        md_select(md_find(cmd & 0x1f));
         iec_data.device_state = DEVICE_TALK;
         iec_data.bus_state = BUS_FORME;
-      } else if (cmd == 0x20+device_address) { /* Listen */
+      } else if (md_bus_cmd(cmd, 0x20) || md_lp_cmd(cmd)) { /* Listen */
+        md_select(md_find(cmd & 0x1f));
         iec_data.device_state = DEVICE_LISTEN;
         iec_data.bus_state = BUS_FORME;
       } else if ((cmd & 0x60) == 0x60) {
@@ -754,10 +817,19 @@ void iec_mainloop(void) {
 
         iec_data.secondary_address = cmd & 0x0f;
         /* 1571 handles close (0xe0-0xef) here, so we do that too. */
+#ifdef CONFIG_MD_LP
+        if ((cmd & 0xf0) == 0xe0 && md_is_lp(md_cur)) {
+          lp_closecmd(md_cur, iec_data.secondary_address);
+          iec_data.bus_state = BUS_FORME;
+        } else
+#endif
         if ((cmd & 0xf0) == 0xe0) {
+#ifdef CONFIG_CMD_LOG
+          cmdlog(CMDLOG_CLOSE, iec_data.secondary_address, NULL, 0);
+#endif
           if (cmd == 0xef) {
             /* Close all buffers if sec. 15 is closed */
-            if (free_multiple_buffers(FMB_USER_CLEAN)) {
+            if (free_multiple_buffers(FMB_DEV_USER_CLEAN)) {
               /* The 1571 error generator/handler always jumps to BUS_CLEANUP */
               iec_data.bus_state = BUS_CLEANUP;
               break;
@@ -865,9 +937,20 @@ void iec_mainloop(void) {
             filesystem_init(1);
 
           update_leds();
+#ifdef CONFIG_MULTIDRIVE
+
+          /* The addressed device is not on the new card: forget the command */
+          if (md_device_lost)
+            iec_data.iecflags &= (uint8_t)~COMMAND_RECVD;
+#endif
         }
 #endif
 
+#ifdef CONFIG_MULTIDRIVE
+        if (!(iec_data.iecflags & COMMAND_RECVD)) {
+          /* command dropped above */
+        } else
+#endif
         if (iec_data.secondary_address == 0x0f) {
           /* Command channel */
           parse_doscommand();
@@ -876,6 +959,9 @@ void iec_mainloop(void) {
           datacrc = 0xffff;
           file_open(iec_data.secondary_address);
         }
+#ifdef CONFIG_CMD_LOG
+        cmdlog_answer();
+#endif
         command_length = 0;
         iec_data.iecflags &= (uint8_t)~COMMAND_RECVD;
       }

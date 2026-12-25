@@ -31,6 +31,7 @@
 #include "d64ops.h"
 #include "dirent.h"
 #include "diskchange.h"
+#include "multidrive.h"
 #include "diskio.h"
 #include "display.h"
 #include "eeprom-conf.h"
@@ -50,6 +51,7 @@
 #include "time.h"
 #include "rtc.h"
 #include "timer.h"
+#include "cmdlog.h"
 #include "uart.h"
 #include "ustring.h"
 #include "utils.h"
@@ -191,6 +193,7 @@ static const PROGMEM struct fastloader_crc_s fl_crc_table[] = {
 # ifdef CONFIG_LOADER_WHEELS
   { 0xf140, FL_WHEELS_S1_64,     RXTX_WHEELS_1MHZ   }, // Wheels 64 stage 1
   { 0x737e, FL_WHEELS_S1_128,    RXTX_WHEELS_1MHZ   }, // Wheels 128 stage 1
+  { 0xdee7, FL_WHEELS_S1_64,     RXTX_WHEELS_2MHZ   }, // Wheels 64 4.4 TURBOBOOT 1581 (9 of 10 blocks)
   { 0x755a, FL_WHEELS_S2,        RXTX_WHEELS_1MHZ   }, // Wheels 64 1541 stage 2
   { 0x2920, FL_WHEELS_S2,        RXTX_WHEELS_1MHZ   }, // Wheels 128 1541 stage 2
   { 0x18e9, FL_WHEELS_S2,        RXTX_WHEELS_2MHZ   }, // Wheels 64 1571
@@ -591,6 +594,10 @@ static const PROGMEM uint8_t system_partition_info[] = {
 uint8_t globalflags;
 #endif
 
+#if defined(NEED_GLOBALFLAGS2) && !defined(globalflags2)
+uint8_t globalflags2;
+#endif
+
 uint8_t command_buffer[CONFIG_COMMAND_BUFFER_SIZE+2];
 uint8_t command_length,original_length;
 
@@ -693,7 +700,7 @@ static void save_capbuffer(void) {
   *ptr++ = 'p';
   *ptr   = 0;
 
-  FRESULT res = f_open(&partition[0].fatfs, &datafile, ops_scratch, FA_WRITE | FA_CREATE_ALWAYS);
+  FRESULT res = f_open(partition[0].fatfs, &datafile, ops_scratch, FA_WRITE | FA_CREATE_ALWAYS);
   if (res == FR_OK) {
     UINT byteswritten;
 
@@ -723,6 +730,10 @@ static void run_loader(uint16_t address) {
 
   if (detected_loader == FL_NONE)
     detected_loader = previous_loader;
+
+#ifdef CONFIG_CMD_LOG
+  cmdlog_loader_start(detected_loader, address, datacrc);
+#endif
 
   /* Try to find a handler for loader */
   const struct fastloader_handler_s *ptr = fl_handler_table;
@@ -763,6 +774,10 @@ static void run_loader(uint16_t address) {
     }
     ptr++;
   }
+
+#ifdef CONFIG_CMD_LOG
+  cmdlog_loader_end();
+#endif
 
 #ifdef CONFIG_CAPTURE_LOADERS
   if (handler == NULL && datacrc != 0xffff) {
@@ -907,7 +922,7 @@ void do_chdir(uint8_t *parsestr) {
 static void parse_chdir(void) {
   do_chdir(command_buffer + 2);
 
-  if (globalflags & AUTOSWAP_ACTIVE)
+  if ((globalflags & AUTOSWAP_ACTIVE) && change_own_list())
     set_changelist(NULL, NULLSTRING);
 }
 
@@ -1078,9 +1093,37 @@ static void parse_copy(void) {
   int8_t res;
   buffer_t *srcbuf,*dstbuf;
   cbmdirent_t dent;
+#ifdef CONFIG_CVT
+  uint8_t openflags = 0;
+  uint8_t srcflags;
+  uint8_t nameofs = 1;
+#endif
   uint8_t err;
+#ifndef CONFIG_NO_FAST_COPY
+  uint8_t whole = 0;
+#endif
 
   clean_cmdbuffer();
+
+#ifdef CONFIG_CVT
+  /* CCVT:new=old copies as a CVT. A real drive only looks at the first     */
+  /* letter of the command and takes it for a normal copy. The letters are  */
+  /* skipped, what follows is the path spec (partition, path, colon, name), */
+  /* which is not necessarily a colon right away: CCVT1/SUB/:new=old       */
+  if (command_buffer[1] == 'C' && command_buffer[2] == 'V' &&
+      command_buffer[3] == 'T') {
+    openflags = OPENFLAG_CVT;
+    nameofs = 4;
+  }
+
+  /* A record selected with P on channel 15 is copied as a normal file: */
+  /* it goes to the first source only. CCVT copies whole files, there   */
+  /* the selection is dropped.                                          */
+  srcflags = openflags;
+  if (!openflags && record_select != RECSEL_NONE)
+    srcflags = OPENFLAG_RECORD | record_select;
+  record_select = RECSEL_NONE;
+#endif
 
   /* Find the = */
   srcname = ustrchr(command_buffer,'=');
@@ -1090,9 +1133,21 @@ static void parse_copy(void) {
   }
   *srcname++ = 0;
 
+#ifdef CONFIG_CVT
+  /* The streams of two CVTs can't be joined */
+  if (openflags && ustrchr(srcname, ',') != NULL) {
+    set_error(ERROR_SYNTAX_UNABLE);
+    return;
+  }
+
+  /* Parse the destination name */
+  if (parse_path(command_buffer+nameofs, &dstpath, &dstname, 0))
+    return;
+#else
   /* Parse the destination name */
   if (parse_path(command_buffer+1, &dstpath, &dstname, 0))
     return;
+#endif
 
   if (ustrlen(dstname) == 0) {
     set_error(ERROR_SYNTAX_NONAME);
@@ -1156,7 +1211,12 @@ static void parse_copy(void) {
       goto cleanup;
 
     /* Note: A 1541 can't copy REL files. We try to do better. */
+#ifdef CONFIG_CVT
+    /* (A CVT stream has the REL file in it, no need for that.) */
+    if (!srcflags && (dent.typeflags & TYPE_MASK) == TYPE_REL) {
+#else
     if ((dent.typeflags & TYPE_MASK) == TYPE_REL) {
+#endif
       if (savedtype != 0 && savedtype != TYPE_REL) {
         set_error(ERROR_FILE_TYPE_MISMATCH);
         goto cleanup;
@@ -1167,7 +1227,18 @@ static void parse_copy(void) {
         set_error(ERROR_FILE_TYPE_MISMATCH);
         goto cleanup;
       }
+#ifdef CONFIG_CVT
+      open_read(&srcpath, &dent, srcbuf, srcflags);
+#  ifndef CONFIG_NO_FAST_COPY
+      whole = !srcflags;         /* not a record or a CVT stream */
+#  endif
+      srcflags = openflags;      /* a selected record: first source only */
+#else
       open_read(&srcpath, &dent, srcbuf, 0);
+#  ifndef CONFIG_NO_FAST_COPY
+      whole = 1;
+#  endif
+#endif
     }
 
     if (current_error != 0)
@@ -1175,7 +1246,11 @@ static void parse_copy(void) {
 
     /* Open the destination file (first source only) */
     if (savedtype == 0) {
+#ifdef CONFIG_CVT
+      savedtype = openflags ? TYPE_CVT : dent.typeflags & TYPE_MASK;
+#else
       savedtype = dent.typeflags & TYPE_MASK;
+#endif
       memset(&dent, 0, sizeof(dent));
       ustrncpy(dent.name, dstname, CBM_NAME_LENGTH);
       if (savedtype == TYPE_REL)
@@ -1186,8 +1261,22 @@ static void parse_copy(void) {
       if (current_error != 0) {
         goto cleanup;
       }
+
+#ifdef CONFIG_CVT
+      /* The first block of a CVT stream is the signature block. With the   */
+      /* names inside (XEC-) the copy gets its own name there; with XEC+    */
+      /* the names are the ones of the files and the stream stays as it is. */
+      if (openflags && !(globalflags2 & CVT_FSNAME)) {
+        memset(srcbuf->data + 2 + CVT_NAME_OFFSET, 0xa0, CBM_NAME_LENGTH);
+        memcpy(srcbuf->data + 2 + CVT_NAME_OFFSET, dent.name, ustrlen(dent.name));
+      }
+#endif
     }
 
+#ifndef CONFIG_NO_FAST_COPY
+    /* FAT to FAT: the rest in whole sectors, see fat_copy_fast */
+    if (!whole || (res = fat_copy_fast(srcbuf, dstbuf)) == 2)
+#endif
     while (1) {
       uint8_t tocopy;
 
@@ -1223,6 +1312,10 @@ static void parse_copy(void) {
         if (dstbuf->refill(dstbuf))
           goto cleanup;
     }
+#ifndef CONFIG_NO_FAST_COPY
+    if (res == 1)
+      goto cleanup;
+#endif
 
     /* Close current source file */
     /* Free and reallocate the buffer. This is required because most of the  */
@@ -1249,6 +1342,57 @@ static void parse_copy(void) {
 }
 
 
+#ifdef CONFIG_CMD_DUPLICATE
+/* --------------- */
+/*  D - Duplicate  */
+/* --------------- */
+/* D<dst>=<src> as on the CBM dual drives, with the drive numbers of */
+/* the device: copies the image on drive src onto the one on dst.    */
+/* Both must be images of the same type and size.                    */
+static void parse_duplicate(void) {
+  uint8_t *str = command_buffer + 1;
+  uint8_t dst, src;
+
+  clean_cmdbuffer();
+  dst = parse_partition(&str);
+  if (*str++ != '=') {
+    set_error(ERROR_SYNTAX_UNKNOWN);
+    return;
+  }
+  src = parse_partition(&str);
+  if (*str) {
+    set_error(ERROR_SYNTAX_UNKNOWN);
+    return;
+  }
+  if (dst >= max_part || src >= max_part) {
+    set_error(ERROR_DRIVE_NOT_READY);
+    return;
+  }
+  if (dst == src) {
+    set_error(ERROR_SYNTAX_UNABLE);
+    return;
+  }
+  if (partition[dst].fop != &d64ops || partition[src].fop != &d64ops ||
+      ((partition[dst].imagetype ^ partition[src].imagetype) & D64_TYPE_MASK) ||
+      image_size(dst) != image_size(src)) {
+    set_error(ERROR_FILE_TYPE_MISMATCH);
+    return;
+  }
+  if (partition[dst].imagetype & D64_IS_READONLY) {
+    set_error(ERROR_WRITE_PROTECT);
+    return;
+  }
+
+  /* like I: the open files of the device are closed */
+  free_multiple_buffers(FMB_DEV_USER_CLEAN);
+
+  set_busy_led(1);
+  d64_duplicate(dst, src);
+  update_leds();
+}
+#endif
+
+
 /* ----------------------- */
 /*  CP - Change Partition  */
 /* ----------------------- */
@@ -1256,13 +1400,21 @@ static void parse_changepart(void) {
   uint8_t *str;
   uint8_t part;
 
+#ifdef CONFIG_MULTIDRIVE
+  /* CBM DOS 2 drives have no partitions to change */
+  if (md_active && md_dev[md_cur].dual) {
+    set_error(ERROR_SYNTAX_UNKNOWN);
+    return;
+  }
+#endif
+
   if (command_buffer[1] == 'P') {
     clean_cmdbuffer();
     str  = command_buffer + 2;
     part = parse_partition(&str);
   } else {
     /* Shift-P - binary version */
-    part = command_buffer[2] - 1;
+    part = md_number_part(command_buffer[2]);
   }
 
   if(part>=max_part) {
@@ -1271,12 +1423,12 @@ static void parse_changepart(void) {
   }
 
   current_part = part;
-  if (globalflags & AUTOSWAP_ACTIVE)
+  if ((globalflags & AUTOSWAP_ACTIVE) && change_own_list())
     set_changelist(NULL, NULLSTRING);
 
   display_current_part(current_part);
 
-  set_error_ts(ERROR_PARTITION_SELECTED, part+1, 0);
+  set_error_ts(ERROR_PARTITION_SELECTED, md_part_number(part), 0);
 }
 
 
@@ -1392,7 +1544,7 @@ static void parse_getpartition(void) {
   }
 
   if (command_length == 3 || command_buffer[3] == 0xff)
-    part = current_part + 1;
+    part = md_part_number(current_part);
   else
     part = command_buffer[3];
 
@@ -1403,19 +1555,18 @@ static void parse_getpartition(void) {
   error_buffer[30] = 13;
   ptr = error_buffer;
 
-  if (part > max_part) {
-    /* Nonexisting partition - return empty answer */
-    ptr[30] = 13;
-    return;
-  }
-
   if (part == 0) {
     /* System partition - return static info */
     memcpy_P(ptr, system_partition_info, sizeof(system_partition_info));
     return;
   }
 
-  part -= 1;
+  part = md_number_part(part);
+  if (part >= max_part) {
+    /* Nonexisting partition - return empty answer */
+    ptr[30] = 13;
+    return;
+  }
 
   /* Create partition info */
   if (partition[part].fop == &d64ops) {
@@ -1427,7 +1578,7 @@ static void parse_getpartition(void) {
   }
   *ptr++ = 0xe2; // 1.6MB disk - "reserved" for HD
 
-  *ptr++ = part+1;
+  *ptr++ = md_part_number(part);
 
   /* Read partition label */
   memset(ptr, 0xa0, 16);
@@ -1441,20 +1592,20 @@ static void parse_getpartition(void) {
     *outptr++ = *inptr++;
 
   ptr += 16;
-  *ptr++ = (partition[part].fatfs.fatbase >> 16) & 0xff;
-  *ptr++ = (partition[part].fatfs.fatbase >>  8) & 0xff;
-  *ptr++ = (partition[part].fatfs.fatbase      ) & 0xff;
+  *ptr++ = (partition[part].fatfs->fatbase >> 16) & 0xff;
+  *ptr++ = (partition[part].fatfs->fatbase >>  8) & 0xff;
+  *ptr++ = (partition[part].fatfs->fatbase      ) & 0xff;
   ptr += 5; // reserved bytes
 
   uint32_t size;
 
   if (partition[part].fop == &d64ops) {
     /* return the size of the disk image, rounded up */
-    size = (f_size(&partition[part].imagehandle) + 511) / 512;
+    size = (image_size(part) + 511) / 512;
 
   } else {
     /* return the size of the FAT partition */
-    size = (partition[part].fatfs.n_fatent - 1) * partition[part].fatfs.csize;
+    size = (partition[part].fatfs->n_fatent - 1) * partition[part].fatfs->csize;
   }
 
   if (size > 0xffffff)
@@ -1473,7 +1624,7 @@ static void parse_initialize(void) {
   if (disk_state != DISK_OK)
     set_error_ts(ERROR_READ_NOSYNC,18,0);
   else
-    free_multiple_buffers(FMB_USER_CLEAN);
+    free_multiple_buffers(FMB_DEV_USER_CLEAN);
 }
 
 
@@ -1492,6 +1643,450 @@ static void handle_memexec(void) {
   run_loader(address);
 }
 
+#ifdef CONFIG_MD_IDENT
+/* ------------------------------------------------------------------ */
+/*  Drive identity (CONFIG_MD_IDENT)                                  */
+/* ------------------------------------------------------------------ */
+/* Which drive sd2iec claims to be when it is detected with M-R: a    */
+/* key (1541, 1571, 1581, FD4K, VFAT) and whether the sd2iec          */
+/* detection ("00," for an address that isn't emulated) is visible.   */
+/*                                                                    */
+/* Automatic, from the image of the current partition: D64/D71/D81    */
+/* are 1541/1571/1581 with the rom file of their key, everything else */
+/* (FAT, DNP, D80/D82, ...) is VFAT, which is the behaviour without   */
+/* CONFIG_MD_IDENT. With CONFIG_MULTIDRIVE, an image that is the      */
+/* locked root of its drive or a partition of a container (it can't   */
+/* be changed, the device is that drive) is the drive itself, without */
+/* sd2iec detection: D64/D71/D81 -> 1541/1571/1581, DNP or a device   */
+/* with more than one drive -> FD4K.                                  */
+/* XR=<key>[!] forces an identity ("!": no sd2iec detection, FD4K     */
+/* never has one), XR=AUTO goes back to automatic. With               */
+/* CONFIG_MULTIDRIVE this is per device, also as "<address>:XR = key" */
+/* in DRIVES.CFG.                                                     */
+/*                                                                    */
+/* Without detection, addresses that aren't emulated return zeros.    */
+/* Every key but VFAT also returns the fixed bytes of its drive       */
+/* (version string, "CMD FD"), ahead of a rom file.                   */
+
+#define ROM_KEYMASK 0x07
+#define ROM_FORCED  0x40   /* set by XR=                         */
+#define ROM_HIDDEN  0x80   /* sd2iec detection is not visible    */
+
+static const PROGMEM uint8_t rom_keys[ROM_KEYS][4] = {
+  { '1','5','4','1' }, { '1','5','7','1' }, { '1','5','8','1' },
+  { 'F','D','4','K' }, { 'V','F','A','T' }
+};
+
+/* Fixed identity bytes: where the drive's ROM has them */
+typedef struct {
+  uint8_t  key;
+  uint16_t address;
+  uint8_t  len;
+  uint8_t  data[6];
+} ident_bytes_t;
+
+static const PROGMEM ident_bytes_t ident_bytes[] = {
+  /* "CBM DOS V2.6 1541", MegaPatch searches $E580-$E67F for "15xx" */
+  { ROM_1541, 0xe5c4, 4, { '1','5','4',0xb1 } },
+  { ROM_1571, 0xe5c4, 4, { '1','5','7',0xb1 } },
+  /* "CBM DOS V10 1581", MegaPatch searches $A6C0-$A7BF for "15xx"  */
+  { ROM_1581, 0xa6e7, 4, { '1','5','8',0xb1 } },
+  /* MegaPatch: "CMD" at $FEA0, the type at $FEA4                   */
+  { ROM_FD4K, 0xfea0, 6, { 'C','M','D',' ','F','D' } },
+  /* TopDesk: the model at $FEF0, it picks the drive icon by it      */
+  { ROM_FD4K, 0xfef0, 4, { '4','0','0','0' } },
+};
+
+static uint8_t romsel_single;  /* XR= while no DRIVES.CFG is active, 0 = automatic */
+
+static uint8_t *romsel_ptr(void) {
+#ifdef CONFIG_MULTIDRIVE
+  return md_active ? &md_dev[md_cur].romsel : &romsel_single;
+#else
+  return &romsel_single;
+#endif
+}
+
+static uint8_t *rom_name(uint8_t key) {
+  return key == ROM_VFAT ? rom_filename : rom_names[key];
+}
+
+/* Key of the 4 characters at str, ROM_KEYS if there is none */
+static uint8_t rom_key(const uint8_t *str) {
+  uint8_t key;
+
+  for (key = 0; key < ROM_KEYS; key++)
+    if (!memcmp_P(str, rom_keys[key], 4))
+      break;
+  return key;
+}
+
+/**
+ * ident_parse - parse an identity as written after XR=
+ * @str: the identity, "1541", "1581!", "FD4K", "VFAT!", "AUTO", ...
+ * @len: its length
+ *
+ * Returns the value for romsel (0 for AUTO), 0xff if it is no valid
+ * identity. Also used for the XR lines of DRIVES.CFG.
+ */
+uint8_t ident_parse(const uint8_t *str, uint8_t len) {
+  uint8_t key, sel;
+
+  if (len == 4 && !memcmp_P(str, PSTR("AUTO"), 4))
+    return 0;
+  if (len < 4 || len > 5 || (key = rom_key(str)) >= ROM_KEYS)
+    return 0xff;
+  sel = ROM_FORCED | key;
+  if (len == 5) {
+    if (str[4] != '!')
+      return 0xff;
+    sel |= ROM_HIDDEN;
+  }
+  if (key == ROM_FD4K)
+    sel |= ROM_HIDDEN;
+  return sel;
+}
+
+#ifdef CONFIG_MULTIDRIVE
+/* Non-zero if the current device has more than one drive */
+static uint8_t ident_choice(void) {
+  uint8_t i, n = 0;
+
+  if (!md_active)
+    return 0;
+  for (i = 0; i < md_slots; i++)
+    if (md_slot_dev[i] == md_cur)
+      n++;
+  return n > 1;
+}
+#endif
+
+/* Identity of the current partition: key, ROM_FORCED, ROM_HIDDEN */
+static uint8_t ident_current(void) {
+  uint8_t sel = *romsel_ptr();
+  uint8_t key;
+
+  if (sel)
+    return sel;
+
+  if (partition[current_part].fop != &d64ops)
+    return ROM_VFAT;
+
+  switch (partition[current_part].imagetype & D64_TYPE_MASK) {
+  case D64_TYPE_D41: key = ROM_1541; break;
+  case D64_TYPE_D71: key = ROM_1571; break;
+  case D64_TYPE_D81: key = ROM_1581; break;
+  case D64_TYPE_DNP: key = ROM_FD4K; break;
+  default:           return ROM_VFAT;
+  }
+
+  /* XRW+: by the image type only, however the image is mounted. What */
+  /* the CMD drivers of Wheels handle (native, 1581) and a choice of  */
+  /* partitions is a CMD FD, a D64/D71 the drive of the same name     */
+  /* with SD2IEC detection, as Wheels can't use them on a CMD drive.  */
+  if (globalflags2 & IDENT_WHEELS) {
+    if (key == ROM_1581 || key == ROM_FD4K
+#ifdef CONFIG_MULTIDRIVE
+        || ident_choice()
+#endif
+       )
+      return ROM_FD4K | ROM_HIDDEN;
+    return key;
+  }
+
+#ifdef CONFIG_MULTIDRIVE
+  /* the image is the drive: no sd2iec detection */
+  if (md_root_locked(current_part) || md_ctr_drive(current_part)) {
+    if (ident_choice())
+      key = ROM_FD4K;
+    return key | ROM_HIDDEN;
+  }
+#endif
+
+  /* An image entered with CD, a DNP: the sd2iec native drivers of */
+  /* GEOS are meant for it                                         */
+  if (key == ROM_FD4K)
+    return ROM_VFAT;
+
+  return key;
+}
+
+/* XR: list the rom files that are set as "key:name", separated by */
+/* spaces. An entry that does not fit completely is left out.       */
+static void list_xr(void) {
+  uint8_t *msg = error_buffer + 3;
+  uint8_t *end = error_buffer + sizeof(error_buffer) - 7; /* ",00,00" CR */
+  uint8_t key, len, *name;
+
+  set_error(ERROR_OK);
+  error_buffer[0] = '0';
+  error_buffer[1] = '0' + ERROR_STATUS;
+  error_buffer[2] = ',';
+
+  for (key = 0; key < ROM_KEYS; key++) {
+    name = rom_name(key);
+    if (!name[0])
+      continue;
+
+    len = 5 + ustrlen(name) + (msg != error_buffer + 3);
+    if (msg + len > end)
+      continue;
+
+    if (msg != error_buffer + 3)
+      *msg++ = ' ';
+    memcpy_P(msg, rom_keys[key], 4);
+    msg[4] = ':';
+    ustrcpy(msg + 5, name);
+    msg += 5 + ustrlen(name);
+  }
+
+  memcpy_P(msg, PSTR(",00,00\r"), 7);
+  buffers[ERRORBUFFER_IDX].lastused = msg + 6 - error_buffer;
+  current_error = ERROR_STATUS;
+}
+
+/* XR (list), XR<key>:name, XR<key>: (clear), XRALL: (clear all), */
+/* XR=<key>[!], XR=AUTO, XRW+/XRW- (automatic choice for Wheels)    */
+static void parse_xr(void) {
+  uint8_t key, sel;
+
+  if (command_length == 4 && command_buffer[2] == 'W' &&
+      (command_buffer[3] == '+' || command_buffer[3] == '-')) {
+    if (command_buffer[3] == '+')
+      globalflags2 |= IDENT_WHEELS;
+    else
+      globalflags2 &= (uint8_t)~IDENT_WHEELS;
+    return;
+  }
+
+  if (command_length == 2) {
+    list_xr();
+    return;
+  }
+
+  if (command_length == 6 && !memcmp_P(command_buffer + 2, PSTR("ALL:"), 4)) {
+    for (key = 0; key < ROM_KEYS; key++)
+      rom_name(key)[0] = 0;
+    return;
+  }
+
+  if (command_buffer[2] == '=') {
+    sel = ident_parse(command_buffer + 3, command_length - 3);
+    if (sel == 0xff)
+      goto syntax;
+    *romsel_ptr() = sel;
+    return;
+  }
+
+  if (command_length >= 7 && command_buffer[6] == ':' &&
+      (key = rom_key(command_buffer + 2)) < ROM_KEYS) {
+    if (command_length > ROM_NAME_LENGTH + 7) {
+      set_error(ERROR_SYNTAX_TOOLONG);
+      return;
+    }
+    ustrcpy(rom_name(key), command_buffer + 7);
+    return;
+  }
+
+ syntax:
+  /* also XR:name, MegaPatch sends XR:DOS1581.BIN and ignores the error */
+  set_error(ERROR_SYNTAX_UNKNOWN);
+}
+
+/* X status: R, "W" with XRW+, "=" if forced, the key, "!" if hidden */
+/* (the names: XR)                                                    */
+uint8_t *ident_status(uint8_t *msg) {
+  uint8_t id  = ident_current();
+  uint8_t key = id & ROM_KEYMASK;
+
+  *msg++ = 'R';
+  if (globalflags2 & IDENT_WHEELS)
+    *msg++ = 'W';
+  if (id & ROM_FORCED)
+    *msg++ = '=';
+  memcpy_P(msg, rom_keys[key], 4);
+  msg += 4;
+  if (id & ROM_HIDDEN)
+    *msg++ = '!';
+  return msg;
+}
+
+/* Read bytes of the rom file of a key into error_buffer, searched as */
+/* without CONFIG_MD_IDENT: in the current directory, the root of the */
+/* current partition, the root of the first partition. With           */
+/* CONFIG_MULTIDRIVE only in the root of the first FAT volume: a      */
+/* device can be an image, a locked directory or a container, the     */
+/* rom files are one set for all of them. Returns non-zero if         */
+/* successful.                                                        */
+static uint8_t rom_read(uint8_t key, uint16_t address, uint8_t bytes) {
+  uint8_t *name = rom_name(key);
+  FRESULT  res;
+  UINT     bytesread;
+
+  if (!name[0])
+    return 0;
+
+#ifdef CONFIG_MULTIDRIVE
+  {
+    DWORD dir = fatvol[0].cdir;
+
+    fatvol[0].cdir = 0;
+    res = f_open(&fatvol[0], &romfile, name, FA_READ | FA_OPEN_EXISTING);
+    fatvol[0].cdir = dir;
+    if (res != FR_OK)
+      return 0;
+  }
+#else
+  partition[current_part].fatfs->cdir = partition[current_part].current_dir.fat;
+  res = f_open(partition[current_part].fatfs, &romfile, name, FA_READ | FA_OPEN_EXISTING);
+  if (res != FR_OK) {
+    partition[current_part].fatfs->cdir = 0;
+    res = f_open(partition[current_part].fatfs, &romfile, name, FA_READ | FA_OPEN_EXISTING);
+    if (res != FR_OK) {
+      partition[0].fatfs->cdir = 0;
+      res = f_open(partition[0].fatfs, &romfile, name, FA_READ | FA_OPEN_EXISTING);
+      if (res != FR_OK)
+        return 0;
+    }
+  }
+#endif
+
+  address -= 0x8000;
+  if (f_size(&romfile) < 32*1024U)
+    /* Allow 16K 1541 roms */
+    address &= 0x3fff;
+
+  if ((f_size(&romfile) & 0x3fff) != 0)
+    /* Skip header bytes */
+    address += f_size(&romfile) & 0x3fff;
+
+  if (f_lseek(&romfile, address) != FR_OK)
+    return 0;
+
+  /* Note: f_close isn't neccessary in FatFs for read-only files */
+  return f_read(&romfile, error_buffer, bytes, &bytesread) == FR_OK &&
+         bytesread == bytes;
+}
+
+/* --- M-R --- */
+static void handle_memread(void) {
+  uint16_t address, check;
+  uint8_t  bytes, i, id, key, drive_type, magic_type;
+  magic_value_t *p;
+
+  if (command_length < 5)
+    return;
+
+  /* Read 1 Byte if no explicit length was provided */
+  if (command_length == 5)
+    command_buffer[5] = 1;
+
+  /* Clamp maximum read length to buffer size - 1 */
+  bytes = command_buffer[5];
+  if (bytes >= sizeof(error_buffer))
+    bytes = sizeof(error_buffer) - 1;
+
+  address = command_buffer[3] + (command_buffer[4]<<8);
+
+  id  = ident_current();
+  key = id & ROM_KEYMASK;
+
+  /* drive type of the image as before, for the fastloader magics */
+  magic_type = DRIVE_1541;
+  if (partition[current_part].fop == &d64ops) {
+    switch ((partition[current_part].imagetype & D64_TYPE_MASK)) {
+      case D64_TYPE_D71:
+        magic_type = DRIVE_1571;
+        break;
+      case D64_TYPE_D81:
+        magic_type = DRIVE_1581;
+        break;
+    }
+  }
+
+  if (address == 0x2a00 && command_buffer[5] <= 32) {
+    /* CMD FD: partition types of partitions 0-31, the CMD codes */
+    /* are the D64_TYPE_* 1-4, 0 for none or FAT                 */
+    for (i = 0; i < bytes; i++) {
+      uint8_t part = md_number_part(i);
+      uint8_t type = 0;
+
+      if (i && part < max_part && partition[part].fop == &d64ops) {
+        type = partition[part].imagetype & D64_TYPE_MASK;
+        if (type > D64_TYPE_D81)
+          type = 0;
+      }
+      error_buffer[i] = type;
+    }
+
+  } else if (address == 0x2c68 && command_buffer[5] == 1) {
+    /* CMD FD: number of the current partition */
+    error_buffer[0] = md_part_number(current_part);
+
+  } else {
+    if (address < 0x8000 || !rom_read(key, address, bytes)) {
+      /* no rom file */
+      if (id & ROM_HIDDEN)
+        memset(error_buffer, 0, bytes);
+
+      /* Check some special addresses used for drive detection */
+      switch (key) {
+      case ROM_1541: drive_type = DRIVE_1541; break;
+      case ROM_1571: drive_type = DRIVE_1571; break;
+      case ROM_1581: drive_type = DRIVE_1581; break;
+      case ROM_VFAT: drive_type = (id & ROM_HIDDEN) ? 0 : magic_type; break;
+      default:       drive_type = 0; break;
+      }
+
+      p = (magic_value_t*) drive_magics;
+      while ( (check = pgm_read_word(&p->address)) ) {
+        if (check == address && (pgm_read_word(&p->drives) & drive_type) != 0) {
+          error_buffer[0] = pgm_read_byte(p->val);
+          error_buffer[1] = pgm_read_byte(p->val + 1);
+          break;
+        }
+        p++;
+      }
+    }
+
+    /* The fixed identity bytes of every key but VFAT, ahead of the */
+    /* rom file: a D81 entered with CD is a 1581 for GEOS and Wheels */
+    /* with or without a rom file                                    */
+    if (key != ROM_VFAT) {
+      const ident_bytes_t *ib = ident_bytes;
+
+      for (i = 0; i < sizeof(ident_bytes)/sizeof(ident_bytes[0]); i++, ib++) {
+        if (pgm_read_byte(&ib->key) != key)
+          continue;
+
+        uint16_t start = pgm_read_word(&ib->address);
+        uint8_t  len   = pgm_read_byte(&ib->len);
+        uint8_t  j;
+
+        for (j = 0; j < len; j++) {
+          uint16_t offset = (uint16_t)(start + j - address);
+          if (offset < bytes)
+            error_buffer[offset] = pgm_read_byte(&ib->data[j]);
+        }
+      }
+    }
+  }
+
+  if (custom_magic.drives & magic_type && custom_magic.address == address) {
+    /* A custom magic value has been set by a fastloader handler */
+    error_buffer[0] = custom_magic.val[0];
+    error_buffer[1] = custom_magic.val[1];
+  }
+
+  /* This might not work for all scenarios, but for now better be strict */
+  custom_magic.drives = 0;
+
+  buffers[ERRORBUFFER_IDX].data     = error_buffer;
+  buffers[ERRORBUFFER_IDX].position = 0;
+  buffers[ERRORBUFFER_IDX].lastused = bytes;
+  error_buffer[bytes] = 13;
+}
+#else
 /* --- M-R --- */
 static void handle_memread(void) {
   FRESULT res;
@@ -1515,18 +2110,18 @@ static void handle_memread(void) {
 
   if (address >= 0x8000 && rom_filename[0] != 0) {
     /* Try to use the rom file as data source - look in the current dir first */
-    partition[current_part].fatfs.cdir = partition[current_part].current_dir.fat;
-    res = f_open(&partition[current_part].fatfs, &romfile, rom_filename, FA_READ | FA_OPEN_EXISTING);
+    partition[current_part].fatfs->cdir = partition[current_part].current_dir.fat;
+    res = f_open(partition[current_part].fatfs, &romfile, rom_filename, FA_READ | FA_OPEN_EXISTING);
 
     if (res != FR_OK) {
       /* Not successful, try root dir */
-      partition[current_part].fatfs.cdir = 0;
-      res = f_open(&partition[current_part].fatfs, &romfile, rom_filename, FA_READ | FA_OPEN_EXISTING);
+      partition[current_part].fatfs->cdir = 0;
+      res = f_open(partition[current_part].fatfs, &romfile, rom_filename, FA_READ | FA_OPEN_EXISTING);
 
       if (res != FR_OK) {
         /* Not successful, try root of drive 0 */
-        partition[0].fatfs.cdir = 0;
-        res = f_open(&partition[0].fatfs, &romfile, rom_filename, FA_READ | FA_OPEN_EXISTING);
+        partition[0].fatfs->cdir = 0;
+        res = f_open(partition[0].fatfs, &romfile, rom_filename, FA_READ | FA_OPEN_EXISTING);
 
         if (res != FR_OK)
           /* No file available - use internal table */
@@ -1597,6 +2192,7 @@ static void handle_memread(void) {
   buffers[ERRORBUFFER_IDX].lastused = bytes;
   error_buffer[bytes] = 13;
 }
+#endif
 
 /* --- M-W --- */
 /* helper function for copying to capture buffer, needed twice */
@@ -1618,6 +2214,39 @@ static void capture_fl_data(uint16_t address, uint8_t length) {
 }
 
 
+#if defined(CONFIG_MD_IDENT) && defined(CONFIG_LOADER_GEOS)
+/* Look up datacrc in the CRC table, on a match mark the loader as */
+/* detected and set its RX/TX functions. Returns the loader type.   */
+static uint8_t detect_loader(void) {
+  const struct fastloader_crc_s *crcptr = fl_crc_table;
+  uint8_t loader;
+
+  while ( (loader = pgm_read_byte(&crcptr->loadertype)) != FL_NONE ) {
+    if (datacrc == pgm_read_word(&crcptr->crc))
+      break;
+
+    crcptr++;
+  }
+
+  /* Set RX/TX function pointers */
+  if (loader != FL_NONE) {
+    detected_loader = loader;
+
+#ifdef HAVE_RXTX_TABLE
+    uint8_t index;
+
+    index = pgm_read_word(&crcptr->rxtx);
+
+    if (index != RXTX_NONE) {
+      fast_get_byte  = (fastloader_rx_t)pgm_read_word(&(fl_rxtx_table[index].rxfunc));
+      fast_send_byte = (fastloader_tx_t)pgm_read_word(&(fl_rxtx_table[index].txfunc));
+    }
+#endif
+  }
+  return loader;
+}
+#endif
+
 static void handle_memwrite(void) {
   uint16_t address;
   uint8_t  i, length;
@@ -1630,6 +2259,16 @@ static void handle_memwrite(void) {
 
   if (address == 119) {
     /* Change device address, 1541 style */
+#ifdef CONFIG_MULTIDRIVE
+    if (md_active) {
+      /* only the addressed device, until the next restart */
+      if (md_set_address(command_buffer[6] & 0x1f))
+        set_error(ERROR_SYNTAX_UNKNOWN);
+      else
+        display_address(command_buffer[6] & 0x1f);
+      return;
+    }
+#endif
     device_address = command_buffer[6] & 0x1f;
     display_address(device_address);
     return;
@@ -1668,6 +2307,9 @@ static void handle_memwrite(void) {
   }
 
   /* Figure out the fastloader based on the current CRC */
+#if defined(CONFIG_MD_IDENT) && defined(CONFIG_LOADER_GEOS)
+  uint8_t loader = detect_loader();
+#else
   const struct fastloader_crc_s *crcptr = fl_crc_table;
   uint8_t loader;
 
@@ -1693,6 +2335,7 @@ static void handle_memwrite(void) {
     }
 #endif
   }
+#endif
 
   /* partially capture uploaded data */
   if (capture_buffer != NULL)
@@ -1787,14 +2430,87 @@ static void parse_new(void) {
 }
 
 
+#ifdef CONFIG_D64_VALIDATE
+/* -------------- */
+/*  V - Validate  */
+/* -------------- */
+/* V[drive][O][B][G-]: O keeps open files, B corrects the block counts, */
+/* G- ignores GEOS (like S-JiffyDOS). On FAT there is nothing to do.    */
+static void parse_validate(void) {
+  uint8_t *str = command_buffer + 1;
+  uint8_t part, flags = VALIDATE_GEOS;
+
+  clean_cmdbuffer();
+  part = parse_partition(&str);
+  if (part >= max_part) {
+    set_error(ERROR_DRIVE_NOT_READY);
+    return;
+  }
+
+  for (; *str; str++) {
+    switch (*str) {
+    case 'O':
+      flags |= VALIDATE_OPEN;
+      break;
+    case 'B':
+      flags |= VALIDATE_BLOCKS;
+      break;
+    case 'G':
+      if (str[1] != '-')
+        goto syntax;
+      str++;
+      flags &= (uint8_t)~VALIDATE_GEOS;
+      break;
+    case ':':
+    case ' ':
+    case 13:
+      break;
+    default:
+    syntax:
+      set_error(ERROR_SYNTAX_UNKNOWN);
+      return;
+    }
+  }
+
+  if (partition[part].fop == &d64ops) {
+    set_busy_led(1);
+    d64_validate(part, flags);
+    update_leds();
+  }
+}
+#endif
+
 /* -------------- */
 /*  P - Position  */
 /* -------------- */
 static void parse_position(void) {
   buffer_t *buf;
 
+#ifdef CONFIG_CVT
+  /* The parameters are binary. The CR at the end is no parameter (the     */
+  /* command is sent with CR, as on CMD drives), so missing parameters are */
+  /* 0 after the cleanup. Unless the command would have no record/offset  */
+  /* without it: then it was a parameter ("P" ch 13 sent with ;).        */
+  if (command_length < 3)
+    command_length = original_length;
+#else
   command_length = original_length;
+#endif
   clean_cmdbuffer();
+
+#ifdef CONFIG_CVT
+  /* P on the command channel: select a VLIR record for the next open     */
+  /* (or copy). The command channel itself has nothing to position in.    */
+  if (command_length >= 2 && (command_buffer[1] & 0x0f) == 15) {
+    record_select = command_buffer[2];
+    if (record_select >= 128 ||
+        command_buffer[3] || command_buffer[4] || command_buffer[5]) {
+      record_select = RECSEL_NONE;
+      set_error(ERROR_SYNTAX_UNABLE);
+    }
+    return;
+  }
+#endif
 
   if(command_length < 2 || (buf = find_buffer(command_buffer[1] & 0x0f)) == NULL) {
     set_error(ERROR_NO_CHANNEL);
@@ -2070,12 +2786,59 @@ static void parse_set_header(uint8_t *in) {
 static void parse_changetype(void);
 static void parse_convert(void);
 
+#ifdef CONFIG_EINFO
+/* --------------------------------------------- */
+/*  E? - what a file is (FAT: its physical form) */
+/* --------------------------------------------- */
+static void parse_einfo(void) {
+  path_t      path;
+  uint8_t    *name, err;
+  cbmdirent_t dent;
+  buffer_t   *buf;
+
+  if (parse_path(command_buffer+2, &path, &name, 0))
+    return;
+
+  if (ustrlen(name) == 0) {
+    set_error(ERROR_SYNTAX_NONAME);
+    return;
+  }
+
+  if (first_match(&path, name, FLAG_HIDDEN, &dent))
+    return;
+  set_error(ERROR_OK);
+
+  buf = alloc_system_buffer();
+  if (buf == NULL)
+    return;
+
+  if (partition[path.part].fop == &fatops)
+    err = fat_describe(&path, &dent, name, buf->data);
+  else if (partition[path.part].fop == &d64ops)
+    err = d64_describe(&path, &dent, buf->data);
+  else {
+    set_error(ERROR_SYNTAX_UNABLE);
+    err = 1;
+  }
+
+  if (!err)
+    set_error_text(81, buf->data);
+  free_buffer(buf);
+}
+#endif
+
 static void parse_ecommand(void) {
   uint8_t *str;
 
   clean_cmdbuffer();
 
   switch (command_buffer[1]) {
+#ifdef CONFIG_EINFO
+  case '?':
+    parse_einfo();
+    break;
+
+#endif
   case 'T':
     parse_changetype();
     break;
@@ -2452,7 +3215,7 @@ static void parse_user(void) {
     /* Reset - technically hard-reset */
     /* Faked because Ultima 5 sends UJ. */
 #ifdef CONFIG_ONBOARD_DISPLAY
-    free_multiple_buffers(FMB_USER);
+    free_multiple_buffers(FMB_DEV_USER);
     set_error(ERROR_DOSVERSION);
 #else
     set_key(KEY_RESET); // handled in mainloop / BUS_IDLE
@@ -2469,6 +3232,16 @@ static void parse_user(void) {
     if ((command_buffer[2] & 0x1f) == 0x1e &&
         command_buffer[3] >= 4 &&
         command_buffer[3] <= 30) {
+#ifdef CONFIG_MULTIDRIVE
+      if (md_active) {
+        /* only the addressed device, until the next restart */
+        if (md_set_address(command_buffer[3]))
+          set_error(ERROR_SYNTAX_UNKNOWN);
+        else
+          display_address(command_buffer[3]);
+        break;
+      }
+#endif
       device_address = command_buffer[3];
       display_address(device_address);
       break;
@@ -2543,6 +3316,14 @@ static void parse_xcommand(void) {
 #else
       set_error(ERROR_SYNTAX_UNKNOWN);
 #endif
+#ifdef CONFIG_CVT
+    } else if (*str == 'C') {
+      /* XEC+: CVT files are listed with their file name, XEC-: with the name inside */
+      if (str[1] == '+')
+        globalflags2 |= CVT_FSNAME;
+      else if (str[1] == '-')
+        globalflags2 &= (uint8_t)~CVT_FSNAME;
+#endif
     } else if (file_extension_lock) {
       /* Extension settings are locked, ignore */
     } else if (*str == '+') {
@@ -2563,7 +3344,7 @@ static void parse_xcommand(void) {
           globalflags |= EXTENSION_HIDING;
       }
     }
-    set_error_ts(ERROR_STATUS,device_address,0);
+    set_error_ts(ERROR_STATUS,MD_CUR_ADDRESS,0);
     break;
 
   case 'D':
@@ -2571,7 +3352,7 @@ static void parse_xcommand(void) {
 #ifdef NEED_DISKMUX
     str = command_buffer+2;
     if(*str == '?') {
-      set_error_ts(ERROR_STATUS,device_address,1);
+      set_error_ts(ERROR_STATUS,MD_CUR_ADDRESS,1);
       break;
     }
     num = parse_number(&str);
@@ -2625,9 +3406,15 @@ static void parse_xcommand(void) {
 
   case 'I':
     /* image-as-directory mode */
+#ifdef CONFIG_MD_CONTAINERS
+    /* locked by XEL like the extension mode: software that sends XI0 */
+    /* at startup (C64 OS) would undo XI3/XI4                          */
+    if (file_extension_lock)
+      break;
+#endif
     str = command_buffer + 2;
     num = parse_number(&str);
-    if (num <= 2) {
+    if (num <= IMAGE_DIR_MAX) {
       image_as_dir = num;
     } else {
       set_error(ERROR_SYNTAX_UNKNOWN);
@@ -2669,10 +3456,25 @@ static void parse_xcommand(void) {
   case 'W':
     /* Write configuration */
     write_configuration();
-    set_error_ts(ERROR_STATUS,device_address,0);
+    set_error_ts(ERROR_STATUS,MD_CUR_ADDRESS,0);
+#ifdef CONFIG_MULTIDRIVE
+    /* address changes of the addressed device go to DRIVES.CFG */
+    md_store_address();
+#endif
     break;
 
+#ifdef CONFIG_MULTIDRIVE
+  case 'V':
+    /* Multi-drive: drives by command, DRIVES.CFG on/off */
+    md_xcommand();
+    break;
+#endif
+
   case 'R':
+#ifdef CONFIG_MD_IDENT
+    /* XR, XR<key>:name, XRALL:, XR=<key>[!], XR=AUTO */
+    parse_xr();
+#else
     /* Set Rom-file */
     if (command_buffer[2] == ':') {
       if (command_length > ROM_NAME_LENGTH+3) {
@@ -2684,6 +3486,7 @@ static void parse_xcommand(void) {
       /* Clear rom name */
       rom_filename[0] = 0;
     }
+#endif
     break;
 
   case 'S':
@@ -2694,6 +3497,23 @@ static void parse_xcommand(void) {
     set_changelist(&path, str);
     break;
 
+#ifdef CONFIG_CMD_LOG
+  case 'K':
+    /* XK+/XK-: log bus commands to CMDLOG.TXT */
+    num = parse_bool();
+    if (num != 255) {
+      if (!num) {
+        globalflags2 &= (uint8_t)~CMD_LOG_ON;
+      } else if (!(globalflags2 & CMD_LOG_ON)) {
+        globalflags2 |= CMD_LOG_ON;
+        /* XK+ itself marks where the log starts */
+        cmdlog(CMDLOG_COMMAND, 15, command_buffer, command_length);
+      }
+      set_error_ts(ERROR_STATUS,MD_CUR_ADDRESS,0);
+    }
+    break;
+#endif
+
   case '*':
     /* Post-* matching */
     num = parse_bool();
@@ -2703,7 +3523,7 @@ static void parse_xcommand(void) {
       else
         globalflags &= (uint8_t)~POSTMATCH;
 
-      set_error_ts(ERROR_STATUS,device_address,0);
+      set_error_ts(ERROR_STATUS,MD_CUR_ADDRESS,0);
     }
     break;
 
@@ -2736,7 +3556,7 @@ static void parse_xcommand(void) {
       set_error(ERROR_SYNTAX_UNKNOWN);
     else
       /* plain X by itself, show the extended status */
-      set_error_ts(ERROR_STATUS, device_address, 0);
+      set_error_ts(ERROR_STATUS, MD_CUR_ADDRESS, 0);
 
     break;
   }
@@ -2750,6 +3570,9 @@ static void parse_changetype(void) {
   uint8_t *name, *typechar;
   cbmdirent_t dent;
   uint8_t  newtype;
+#ifdef CONFIG_CVT
+  uint8_t  inner;
+#endif
 
   clean_cmdbuffer();
 
@@ -2761,14 +3584,28 @@ static void parse_changetype(void) {
   }
   *typechar++ = 0;
 
+#ifdef CONFIG_CVT
+  /* A shifted letter (PETSCII $c1-$da, P is $d0) means the type inside the */
+  /* file, if it has one. The same letter unshifted is the type outside.    */
+  inner = *typechar & CHTYPE_INNER;
+  *typechar &= (uint8_t)~CHTYPE_INNER;
+#endif
+
   switch (*typechar) {
   case 'P': newtype = TYPE_PRG; break;
   case 'S': newtype = TYPE_SEQ; break;
   case 'U': newtype = TYPE_USR; break;
+#ifdef CONFIG_CVT
+  case 'V': newtype = TYPE_CVT; break;
+#endif
   default:
     set_error(ERROR_SYNTAX_UNKNOWN);
     return;
   }
+
+#ifdef CONFIG_CVT
+  newtype |= inner;
+#endif
 
   if (parse_path(command_buffer+2, &path, &name, 0))
     return;
@@ -2792,12 +3629,37 @@ static void parse_convert(void) {
   path_t   path;
  uint8_t *name, *srcname;
   cbmdirent_t dent;
+#ifdef CONFIG_CVT
+  uint8_t  geosconv = 0;
+  uint8_t *conv;
+#endif
 
   clean_cmdbuffer();
 
   /* EC:foo        -> convert to TMP<n> */
   /* EC:foo=TMP123 -> convert TMP123 back to foo */
   srcname = ustrchr(command_buffer, '=');
+
+#ifdef CONFIG_CVT
+  /* EC:foo,C -> convert the GEOS file foo into a CVT  */
+  /* EC:foo,G -> convert the CVT foo into the GEOS file */
+  /* That is done by the file system, as change_type.   */
+  conv = ustrrchr(command_buffer, ',');
+  if (conv != NULL) {
+    *conv++ = 0;
+    if (srcname != NULL || conv[1]) {
+      set_error(ERROR_SYNTAX_UNKNOWN);
+      return;
+    }
+    switch (*conv) {
+    case 'C': geosconv = CHTYPE_CONVERT | TYPE_CVT; break;
+    case 'G': geosconv = CHTYPE_CONVERT | TYPE_DEL; break;
+    default:
+      set_error(ERROR_SYNTAX_UNKNOWN);
+      return;
+    }
+  }
+#endif
   if (srcname == NULL) {
     /* Convert away: look up the file itself */
     if (parse_path(command_buffer+2, &path, &name, 0))
@@ -2812,6 +3674,12 @@ static void parse_convert(void) {
       return;
 
     set_error(ERROR_OK);
+#ifdef CONFIG_CVT
+    if (geosconv) {
+      change_type(&path, &dent, geosconv);
+      return;
+    }
+#endif
     convert_file(&path, &dent, NULL);
   } else {
     uint8_t *dstname;
@@ -2863,6 +3731,10 @@ void parse_doscommand(void) {
     return;
   }
 
+#ifdef CONFIG_CMD_LOG
+  cmdlog(CMDLOG_COMMAND, 15, command_buffer, command_length);
+#endif
+
 #ifdef CONFIG_COMMAND_CHANNEL_DUMP
   /* Debugging aid: Dump the whole command via serial */
   if (detected_loader == FL_NONE) {
@@ -2881,6 +3753,15 @@ void parse_doscommand(void) {
     set_error(ERROR_SYNTAX_UNABLE);
     return;
   }
+
+#ifdef CONFIG_CVT
+  /* A record selected with P on channel 15 is for the next open or copy, */
+  /* any other command drops it (CP and CD too, a copy C uses it).       */
+  if (!(command_buffer[0] == 'P' && (command_buffer[1] & 0x0f) == 15) &&
+      !(command_buffer[0] == 'C' && command_buffer[1] != 'P' &&
+        command_buffer[1] != 0xd0 && command_buffer[1] != 'D'))
+    record_select = RECSEL_NONE;
+#endif
 
   /* Send command to display */
   display_doscommand(command_length, command_buffer);
@@ -2918,6 +3799,12 @@ void parse_doscommand(void) {
       break;
     }
     /* Direct sector access (was duplicate in CBM drives) */
+#ifdef CONFIG_CMD_DUPLICATE
+    if (isdigit(command_buffer[1])) {
+      parse_duplicate();
+      break;
+    }
+#endif
     parse_direct();
     break;
 
@@ -2926,6 +3813,28 @@ void parse_doscommand(void) {
     break;
 
   case 'G':
+#ifdef CONFIG_MD_IDENT
+#  ifdef CONFIG_LOADER_GEOS
+    /* CMD FD/HD: "GEOS" copies the GEOS turbo from the drive ROM to */
+    /* its RAM, the computer then starts it with M-E $040F without   */
+    /* uploading anything. Its layout is the one of the 1581 turbo   */
+    /* (the MegaPatch FD drivers use its symbols): act as if the     */
+    /* 1581 turbo of Configure 2.1 (CRC class 0xC947) was uploaded.  */
+    if (command_length >= 4 && !memcmp_P(command_buffer, PSTR("GEOS"), 4)) {
+      previous_loader = FL_NONE;
+      datacrc = 0xc947;
+      detect_loader();
+      break;
+    }
+#  endif
+    /* CMD FD: G-D returns one byte, non-zero if the disk was changed */
+    if (command_length == 3 && command_buffer[1] == '-' && command_buffer[2] == 'D') {
+      error_buffer[0] = 0;
+      buffers[ERRORBUFFER_IDX].position = 0;
+      buffers[ERRORBUFFER_IDX].lastused = 0;
+      break;
+    }
+#endif
     /* Get-Partition */
     parse_getpartition();
     break;
@@ -2985,6 +3894,12 @@ void parse_doscommand(void) {
     parse_user();
     break;
 
+#ifdef CONFIG_D64_VALIDATE
+  case 'V':
+    parse_validate();
+    break;
+
+#endif
   case 'X':
     parse_xcommand();
     break;

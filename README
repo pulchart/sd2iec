@@ -123,6 +123,25 @@ Supported commands:
     XH:foo,ba  same as D:
   Not supported on FAT, in M2I images and on the EEPROM filesystem.
 
+- E?: File information
+  E?:foo    reports what the file foo physically is on the medium via
+            the error channel, as message 81.
+  On FAT the result is "81,<kind>:<LFN>[:<8.3>][:NK|:N/A],0,0" with
+  <kind> one of PRG/SEQ/USR/REL (type extension), NOTYPE (no extension,
+  i.e. a PRG), X00, DIR, CVT SEQ/CVT VLIR/CVT REL followed by V1 or V2
+  (GeoConvert98 format V2) and I if there is an INFO block, or CVT? for
+  a .CVT file that is not a valid CVT (CVT kinds only with CONFIG_CVT).
+  The 8.3 name is only shown if the file has no long name or if it
+  differs. NK means the name is not the one sd2iec would create for
+  this file in the current mode, N/A that this can't be said (x00
+  files, and CVT files with XEC-).
+  In a disk image the result is "81,CBM,0,0", "81,GEOS SEQ,0,0" or
+  "81,GEOS VLIR,0,0". M2I images and the EEPROM filesystem return
+  31,SYNTAX ERROR.
+  Useful to check what EC, ET and XE did to a file. Builds with
+  CONFIG_EINFO_WITHOUT_NAMES only report the kind, CONFIG_NO_EINFO
+  leaves E? out.
+
 - CD/MD/RD:
   Subdirectory access is compatible to the syntax used by the CMD drives,
   although drive/partition numbers are completely ignored.
@@ -171,11 +190,45 @@ Supported commands:
   Copying REL files should work, but isn't tested well. Mixing REL and
   non-REL files in an append operation isn't supported.
 
+  With CONFIG_CVT, CCVT[partition][path]:targetname=sourcename copies
+  a file as a CVT: the source is read as if opened with ,V and the
+  target is written as if opened with ,V (see "GEOS files and CVT"
+  below). This copies GEOS files between disk images and FAT. A 1541
+  only looks at the C and treats CCVT as a normal copy.
+  If a VLIR record was selected with P on channel 15 before (see P),
+  a normal copy copies only that record of the first source file;
+  CCVT always copies whole files and drops the selection.
+
+  A copy from a file on FAT to a file on FAT goes through all free
+  buffers at once, so whole sectors of the card are read and written
+  and not 254 bytes at a time as in a copy into or out of a disk image,
+  which makes it much faster. Builds short of flash can leave it out
+  with CONFIG_NO_FAST_COPY=y, the copy is just slower then.
+
 - D
   Direct sector access, this is a command group introduced by sd2iec.
   Some Commodore drives use D for disk duplication between two drives
   in the same unit, an attempt to use that command with sd2iec should
-  result in an error message.
+  result in an error message - unless it is built with
+  CONFIG_CMD_DUPLICATE:
+
+  D<dst>=<src>  copies the disk image on drive src onto the one on
+                drive dst, like D1=0 on the CBM dual drives (BACKUP D0
+                TO D1 in BASIC 4.0), with the drive numbers of the
+                device (D12=3 is fine). Both drives need a mounted image
+                of the same type and size, however it got there: CD into
+                an image file, DRIVES.CFG, a partition of a container,
+                also one entered with XI3/XI4. The image on dst is
+                overwritten as a whole, error info included; to get one
+                of the right size first, N creates it (XI4 shows the
+                tracks of a DNP). The open files of the device are
+                closed as with I, afterwards dst is in its root
+                directory.
+                Errors: 30 syntax, 31 dst and src are the same drive,
+                74 no such drive, 64 not two images of the same type
+                and size, 26 dst write protected.
+                The bus waits until the copy is done, which takes a
+                while for a large DNP.
 
   D has three subcommands: DI (Info), DR (Read) and DW (Write).
   Each of those commands requires a buffer to be opened (similiar
@@ -273,6 +326,26 @@ Supported commands:
   requests after EOI has been sent are ignored and result in timeouts
   until the file pointer is repositioned. The same is true for all
   read requests after seeking to EOF.
+
+  With CONFIG_CVT, P also reads single records of GEOS VLIR files (see
+  "GEOS files and CVT" below):
+
+  - On a channel opened with ,V an offset below 128 selects a VLIR
+    record (0-126): from then on the channel delivers only the data of
+    that record, the last byte with EOI. Another P selects another
+    record. Offsets from 128 on are positions in the file as above
+    (on FAT this ends the record mode; in a disk image a VLIR file has
+    no such positions, 31,SYNTAX ERROR).
+  - "P"+chr$(15)+chr$(record) on the command channel selects a record
+    for the next file that is opened for reading (or the next copy):
+    that open delivers only the data of the record, as if the file was
+    opened with ,V and positioned to the record. The selection is used
+    up by that open; any other command, and any open for writing,
+    drops it.
+
+  In both cases 64,FILE TYPE MISMATCH means the file is no VLIR file and
+  50,RECORD NOT PRESENT that the record does not exist. After such an
+  error the channel delivers a single CR.
 
 - N:
   This command will be ignored for DNP images unless the current directory
@@ -389,6 +462,43 @@ Supported commands:
   Real hard reset - this command causes a restart of the AVR processor
   (skipping the bootloader if installed). <Shift-J> is character code 202.
 
+- V[drive][O][B][G-]
+  Validate, a build option (CONFIG_D64_VALIDATE). It rebuilds the BAM of
+  a disk image from its directory: a block is allocated if a file, a
+  directory or the disk itself uses it, otherwise it is free. On FAT
+  there is nothing to do.
+
+  drive is the partition, or on a CBM DOS 2 dual drive the drive 0 or 1,
+  as with the other commands: V validates the current one, V1 or V12 the
+  given one, the options follow the number (V1OB, V3G-).
+
+  V knows the side sectors of REL files (with super side sector), the
+  subdirectories of DNP images, the partitions of D81 images and, unless
+  G- is given, GEOS: info blocks, VLIR records, the border block with
+  its files (also a chain of them) and TopDesk folders. G- validates like the CBM drives, which
+  frees the GEOS structures, as the G- of S-JiffyDOS does.
+
+  Open files (not closed, shown with * in the directory) are scratched
+  like on the CBM drives: the entry is cleared, its blocks become free.
+  With O a PRG, SEQ, USR or DEL file is kept instead, with the blocks its
+  chain reaches up to the first bad link, and closed with the right block
+  count. Open REL files are always scratched. Open GEOS files are kept
+  unless G- is given, because GEOS may mark a file as open while it
+  works on it.
+
+  B also corrects the block counts in the directory entries of files.
+  Without B they stay as they are, directory art often depends on them.
+
+  A chain that runs into a block in use already (another file, a loop)
+  ends there without an error, the blocks stay allocated. A bad link
+  (illegal track or sector) stops V with 67,ILLEGAL TRACK OR SECTOR, a
+  DNP directory whose header does not point back to its entry with
+  71,DIR ERROR. If the P00 cache is enabled with CONFIG_P00CACHE_SIZE of
+  at least 8160 bytes, V borrows its memory and the BAM stays unchanged
+  on such an error (the cache is empty afterwards). Otherwise V works
+  directly on the BAM and allocates all blocks on an error, so nothing
+  can be overwritten until the damage is repaired.
+
 - X: Extended commands. If you use JiffyDOS, you can send them by using
   @"X..." - without quotes JiffyDOS takes them as its own @X command (set
   destination drive) and the drive receives nothing.
@@ -432,15 +542,23 @@ Supported commands:
              value is disabled (-).
 
   - XEL/XEU  Lock (XEL) / unlock (XEU) the file extension settings.
-             While locked, XEnum and XE+/XE- are silently ignored. The
-             lock can be saved in the EEPROM using XW and is shown as '<'
-             after the extension hiding flag in the extended status.
+             While locked, XEnum and XE+/XE- are silently ignored (with
+             CONFIG_MD_CONTAINERS XInum as well, see XI). The lock can be
+             saved in the EEPROM using XW and is shown as '<' after the
+             extension hiding flag in the extended status.
 
   - XET+/XET- Enable/disable strict file type checking. If enabled,
              opening an existing file with an explicit file type (e.g.
              "NAME,S") fails with 64,FILE TYPE MISMATCH if the type of
              the file differs. This flag can be saved in the EEPROM using
              XW, the default value is disabled (-).
+
+  - XEC+/XEC- (only with CONFIG_CVT)
+             CVT files on FAT are listed with the name of the file on
+             FAT (XEC+) or with the name inside the CVT (XEC-). With
+             XEC-, renaming a CVT changes the name inside it, the FAT
+             file is renamed accordingly if possible. This flag can be
+             saved in the EEPROM using XW, the default is XEC-.
 
   - XInum    Switches the display mode for mountables files (i.e. disk images
              and M2I). num can be 0, in which case the file will be shown
@@ -458,6 +576,29 @@ Supported commands:
              the CD command such software may still fail to mount a disk
              image with this option enabled.
 
+             With CONFIG_MD_CONTAINERS CD also enters container files
+             (D1M, D2M, D4M, RL, DHD) in every mode, like disk images,
+             and there are two more modes:
+             3 shows them as directories, disk images keep their normal
+             type. In a container its partitions of the types 1541,
+             1571, 1581 and native are listed as "<number> <name>.D64"
+             (D71, D81, DNP), the name cut to 16 characters, as PRG
+             files. CD into such an entry enters that partition like a
+             disk image file, left arrow goes back to the list of
+             partitions and from there to the directory.
+             4 is 1 plus containers as with 3, the partitions are then
+             listed as directories. With 4 the size of these directory
+             entries is the number of tracks for a DNP (file or
+             partition), so N can create an image of the same size, and
+             0 for everything else, as CMD drives show for directories.
+             This uses one drive whatever the number of partitions. CP,
+             G-P and the partition table at $2A00 still refer to the
+             drives of the device, not to the partitions of the entered
+             container; to work with a container like a CMD drive set it
+             up in DRIVES.CFG. While XEL is active XInum is ignored:
+             software that sets XI itself (C64 OS sends XI0 when it
+             starts) would otherwise switch 3 and 4 off again.
+
   - XN+/XN-  Enable/disable fast format. In fast format mode, only the directory
              track of an image is wiped during format. This flag can be saved
              in the EEPROM using XW, the default value is disabled (-).
@@ -471,6 +612,32 @@ Supported commands:
              If disabled, any characters after a * will be ignored.
              This flag can be saved in the EEPROM using XW, the default value
              is enabled (+).
+
+  - XK+/XK-  Switch the command log on/off. Only in firmware built
+             with CONFIG_CMD_LOG, otherwise XK is a syntax error. While
+             it is on, every command on the command channel, every
+             OPEN with a file name and every CLOSE is appended to
+             CMDLOG.TXT in the root directory of partition 0, one line
+             per entry. Each command and OPEN is followed by an "A"
+             line with what the error channel holds afterwards, after
+             M-R the bytes read. What a fastloader does while it runs
+             is not logged, an "L" line between its M-E (or U3-U8,
+             UC-UH) and the "A" line shows which one ran, with its
+             number in the firmware, start address and the CRC of its
+             drive code. XK+ and XK- appear in the log themselves and
+             mark where a run starts and ends. The log is always off
+             after power-on, XW does not save it. CMDLOG.TXT only
+             grows, delete it from time to time. Example:
+
+               08/15 K 4D 2D 52 C5 E5 02  M-R...
+               08/15 A 30 30  00
+               08/02 O 24  $
+               08/02 A 30 30 2C 20 4F 4B 2C 30 30 2C 30 30 0D  00, OK,00,00.
+               08/02 C
+
+             device address/secondary address, kind (K command, O open,
+             A answer, C close, L fastloader), the bytes in hex and as
+             text.
 
   - XDdrv=val Configure drives.  On ATA-based units or units with multiple
              drive types, this command can be used to enable or reorder
@@ -504,7 +671,8 @@ Supported commands:
              The fields come in this fixed order and end with a colon:
              E extension mode and hiding flag ("<" instead of the colon if
              locked by XEL), * 1581 style matching, ET strict file type,
-             I image display, N fast format, H hidden flag in images,
+             EC CVT names (CONFIG_CVT builds only), K command log
+             (CONFIG_CMD_LOG builds only), I image display, N fast format, H hidden flag in images,
              O OLED dim time (OLED builds only), R file name set by XR.
              Flags are + or -, numbers have two digits. The track
              indicates the current device address.
@@ -516,6 +684,53 @@ Supported commands:
     XR       Disable file-based M-R emulation.
              See "M-R, M-W, M-E" below. This setting can be
              permanently saved in the EEPROM using XW.
+             With CONFIG_MD_IDENT XR works differently, see "Drive
+             identity" below.
+
+  - XV       Multiple drives, only with multi-drive support (see
+             "Multiple drives" below). Address 0 stands for the own
+             address of sd2iec.
+
+    XV+a:d=path Set up drive d of device a with path, written like a
+             line of DRIVES.CFG, but typed on the computer. A relative
+             path starts in the current directory of the device that gets
+             the command, so XV+10:0=GAME.D64 makes a drive of an image
+             in that directory, and without a partition number in front
+             the partition is its current one. A new address creates the
+             device. 30,SYNTAX ERROR for a wrong line, a drive that exists
+             or does not fit the device (drive 0 makes a CBM DOS 2 device,
+             which has drive 1 at most) or a relative path while the
+             current directory is inside a disk image, 64,FILE TYPE
+             MISMATCH if the path names a file that is neither a
+             directory nor a disk image, 70,NO CHANNEL if no drive or
+             device is free, otherwise the error of the path (e.g.
+             62,FILE NOT FOUND) if it does not exist.
+    XV+a:*=path Set up a new device a with all partitions of a container
+             image (D1M, D2M, D4M, RL, DHD), only with CONFIG_MD_CONTAINERS
+             (see "Container images" below). 30,SYNTAX ERROR if device a
+             exists, 79,IMAGE INVALID for an invalid partition table,
+             70,NO CHANNEL if not all partitions can become drives.
+    XV+!a:*=path The same, but with the partitions there are drives for,
+             the others are left out.
+    XV+a:LP=path,t Set up an LP device a that records everything sent to
+             it in the file path, only with CONFIG_MD_LP (see "LP
+             devices" below). 30,SYNTAX ERROR if address a is in use.
+    XV-a:d   Delete drive d of device a. Not for a container device.
+    XV-a     Delete device a.
+    XV-      Delete all devices, sd2iec is a single drive again.
+    XVL      Read DRIVES.CFG now, also with XVA-. All files are closed
+             first, the drives set up by command are gone. Results in
+             62,FILE NOT FOUND without DRIVES.CFG and in 30,SYNTAX ERROR
+             if it has no usable drive, sd2iec is a single drive then.
+    XVL:name The same with another file in the root directory of the
+             first partition of the card instead of DRIVES.CFG (at most
+             16 characters), e.g. XVL:GEOS.CFG. It counts until the next
+             card change or power-on, then DRIVES.CFG is read again. XW
+             never writes into such a file.
+    XVA+/XVA- Enable/disable reading DRIVES.CFG at power-on and after a
+             card change. This flag can be saved in the EEPROM using XW,
+             the default value is enabled (+). The extended status shows
+             it as VA+ or VA-.
 
   - XW       Store configuration to EEPROM
              This commands stores the current configuration in the EEPROM.
@@ -596,6 +811,116 @@ Supported commands:
   detection fails (e.g. GEOS) it will probably decrease compatibility
   of sd2iec because most of the implemented fast loaders will only
   recognize the 1541 variation of the loader.
+
+  Drive identity (CONFIG_MD_IDENT):
+  What M-R returns depends on the image of the current partition, so
+  that e.g. GEOS MegaPatch, Wheels and C64 OS detect the drive that
+  fits it, without switching the rom file with XR each time. There is
+  one rom file per identity:
+
+    XR1541:name  rom file for 1541 (D64)
+    XR1571:name  rom file for 1571 (D71)
+    XR1581:name  rom file for 1581 (D81)
+    XRFD4K:name  rom file for CMD FD (a DNP or a container that is a
+                 device of its own, see below, or XR=FD4K)
+    XRVFAT:name  rom file without an image (also DNP, D80/D82 etc.)
+    XR<key>:     clears the file of that identity
+    XRALL:       clears the files of all identities
+    XR           lists the files that are set, e.g.
+                 03,1541:DOS1541.IMG 1581:DOS1581.IMG,00,00
+                 (an entry that doesn't fit into the error channel is
+                 left out; with 8.3 names all five always fit)
+
+  Any other XR command, also XR:name, is a syntax error (this is on
+  purpose: MegaPatch sends XR:DOS1581.BIN and ignores the error). The
+  files are searched in the three locations above; with
+  CONFIG_MULTIDRIVE only in the root directory of the first FAT
+  partition, one set of files for all devices. The file set with the
+  old XR:name becomes the VFAT one. XW saves all of them.
+
+  The identity is chosen automatically:
+  - An image entered with CD: a D64/D71/D81 is a 1541/1571/1581 that
+    uses the rom file of its identity, as if it had been set with XR.
+    Everything else (FAT, DNP, D80/D82) is VFAT and behaves as without
+    CONFIG_MD_IDENT; a DNP stays VFAT because the sd2iec native drivers
+    of GEOS are meant for it. The sd2iec detection stays visible.
+  - With CONFIG_MULTIDRIVE, an image that can't be changed (it is the
+    disk image a drive was set up with, or a partition of a container
+    image) is the drive itself: a DNP, or one of several drives of the
+    device, is a CMD FD, a D64/D71/D81 is a 1541/1571/1581. The sd2iec
+    detection is suppressed: M-R of an address that isn't emulated
+    returns zeros instead of the error channel. So each device of a
+    DRIVES.CFG like
+
+      9:0 = //GEOS/BOOT.D64
+      10:0 = //GEOS/WORK.D81
+      11:0 = //GEOS/BIG.DNP
+
+    is detected by GEOS MegaPatch, Wheels and C64 OS as the drive it
+    emulates.
+
+  Every identity but VFAT returns the identification bytes of its drive
+  at their ROM addresses ("1541" etc. in the DOS version string, "CMD
+  FD" at $FEA0, "4000" at $FEF0), ahead of a rom file, so programs that
+  look for them find the drive even without one.
+
+  The identity can be forced until the next restart (with
+  CONFIG_MULTIDRIVE: of the current device, until the next restart or
+  reload of DRIVES.CFG):
+
+    XR=1541, XR=1571, XR=1581  identity with sd2iec detection
+    XR=1541!, ...              identity without sd2iec detection: M-R
+                               of an address that isn't emulated
+                               returns zeros instead of the error
+                               channel
+    XR=FD4K                    CMD FD (never with sd2iec detection)
+    XR=VFAT                    as without CONFIG_MD_IDENT
+    XR=VFAT!                   neither a drive nor an sd2iec
+    XR=AUTO                    automatic again
+
+  With CONFIG_MULTIDRIVE a line in DRIVES.CFG (see "Multiple drives"
+  below)
+
+    10:XR = VFAT
+
+  sets the identity of a device each time the file is read, the same
+  values as after XR= are allowed. This is e.g. needed for a DNP that
+  is a drive of its own but should be used with the sd2iec native
+  driver of GEOS MegaPatch: the automatic choice would make it a CMD
+  FD. XR= overrides the line until the file is read again, XR=AUTO
+  switches to the automatic choice, not back to the line.
+
+  XRW+ switches the automatic choice to the one Wheels needs, XRW-
+  back (the default); XW saves it (in builds with CONFIG_CVT or
+  CONFIG_MULTIDRIVE). Wheels detects a CMD drive by its type at $FEA4,
+  which the CMD FD identity returns, and handles native and 1581
+  partitions of a CMD drive with its CMD drivers, but no 1541 or 1571
+  partitions. So with XRW+ the identity only depends on the image type,
+  not on how the image is mounted:
+
+    D64, D71                          1541, 1571 with sd2iec detection
+    D81, DNP, a choice of partitions  CMD FD
+    FAT and other images              VFAT
+
+  Image changing tools for Wheels mount the image before the drive is
+  added to Wheels, so its identity is right then. Switch back with
+  XRW- before booting GEOS MegaPatch or GDOS: they need the choice of
+  XRW-. Tools that take a CMD drive for a CMD drive only (e.g.
+  geoDiskSelect V0.2) offer no way out of a D81 or DNP with XRW+. XR=
+  and the XR lines of DRIVES.CFG override XRW+ as well.
+
+  The X status shows R, "W" with XRW+, "=" if forced, the identity and
+  "!" if the detection is suppressed, instead of the file name. The
+  file names are shown by XR.
+
+  For the CMD FD drivers of MegaPatch the following is also emulated,
+  independently of the identity:
+  - M-R $2A00 (up to 32 bytes): partition types of partitions 0-31
+    (1 native, 2 1541, 3 1571, 4 1581, 0 none or FAT)
+  - M-R $2C68 (1 byte): number of the current partition
+  - G-D: one byte 0 (disk not changed)
+  - GEOS: copies the GEOS turbo from ROM on a CMD drive, treated like
+    an upload of the 1581 turbo (needs CONFIG_LOADER_GEOS)
 
   Memory writing knows about the address used for changing the device
   address on a 1541 and will change the address of sd2iec to the
@@ -696,6 +1021,338 @@ using the assigned partition number is of course still
 available. Additionally "$!" will always load the directory of the
 EEPROM file system partition (if available), similar to "$1" to "$9"
 for partitions 1 to 9.
+
+Multiple drives:
+================
+With multi-drive support, sd2iec answers on up to 8 bus addresses at
+the same time. Each address is a device of its own with its own drives,
+current partition and error channel. Each drive is a directory or a
+disk image on the card.
+
+Multi-drive support is a build option: add CONFIG_MULTIDRIVE=y to the
+configuration file of your device. None of the configs/config-* files
+enables it, as it needs additional flash and RAM. A sensible setting is
+CONFIG_MAX_PARTITIONS=9 and CONFIG_MAX_VOLUMES=2, which gives 8 drives
+on the first two FAT partitions of the card.
+
+The drives of all devices together come from a pool of partitions:
+CONFIG_MAX_PARTITIONS, minus one for the EEPROM file system (if
+available), but at most 16 drives. CONFIG_MAX_VOLUMES sets how many FAT
+partitions of the card can be used for them (default: as many as
+CONFIG_MAX_PARTITIONS). Each of them costs a FAT volume structure with
+a sector buffer in RAM, so keep it small.
+
+Without a configuration nothing changes: the device is a single drive
+at the address stored in the EEPROM, as usual.
+
+Drive semantics
+---------------
+Each device decides how its drive numbers work:
+
+- A device with drive 0 behaves like a CBM DOS 2 drive: a single drive
+  with drive 0, or a dual drive with drive 0 and drive 1, like a CBM
+  4040, 8050 or 8250. It has no other drives.
+- A device without drive 0 behaves like a CMD drive: drives 1 to 9 are
+  its partitions, drive 0 (or no drive number) is the current partition,
+  which CP selects. Most C64 software expects this.
+
+Drive numbers of a CBM DOS 2 device:
+
+  $                      directory of drive 0, then of drive 1
+  $1                     directory of drive 1
+  NAME (read)            drive 0 is searched first, then drive 1
+  NAME (write)           drive 0
+  0:NAME, 1:NAME         drive 0 or drive 1
+  1:NAME (single drive)  74,DRIVE NOT READY
+
+So the BASIC 4 commands work as expected, e.g. DIRECTORY D1,U9,
+DLOAD"NAME",D1,U9 or COPY D0,"OLD" TO D1,"NEW",U9. The C command copies
+between drive 0 and drive 1 of the same device. Copying between two
+different bus addresses needs the computer in between.
+
+Drive numbers of a CMD device work like partitions (see "Partitions"
+above), but only the drives of the addressed device exist: "$=P" lists
+them, "CP2" selects drive 2, "$2" or "2:NAME" access it. A drive number
+that does not exist gives 74,DRIVE NOT READY, like for a CBM DOS 2
+device. The current partition is kept per device.
+
+CD, MD and RD take the drive number right after the command, e.g.
+CD1:GAMES, CD1/GAMES/ACTION/, CD1// or CD1:<left arrow>. Each drive keeps
+its own current directory until the next card change or reset.
+
+Each drive is confined to the directory or disk image it was set up
+with, like a chroot: "//" (in CD and in file names, e.g. LOAD"//NAME")
+goes to that directory and left arrow stops there. A drive that is a
+disk image cannot leave the image.
+
+The EEPROM file system is not a drive. It is only reached with "!",
+e.g. "$!" or "!:NAME" (see "Partitions").
+
+DRIVES.CFG
+----------
+The drives can be set up in the text file DRIVES.CFG in the root
+directory of the first partition of the card, one line per drive:
+
+  # Device 0 is the own address of sd2iec (EEPROM, U0>, XW)
+  0:1  = //
+  0:2  = //GAMES/
+  0:3  = 2//BACKUP/
+  9:0  = //CBM8050/DISK1.D80
+  9:1  = //CBM8050/DISK2.D80
+  10:0 = //WORK/TOOLS.D64
+
+Here the own address (e.g. 8) is a CMD device with three partitions,
+the last one on the second FAT partition of the card, device 9 is a
+dual drive with two D80 images and device 10 a single drive with a D64
+image.
+
+Rules:
+
+- address:drive = path, blanks around ':' and '=' are allowed.
+- The address is 4 to 30, or 0 for the own address of sd2iec: the one
+  stored in the EEPROM, changed with U0> and saved with XW. So a single
+  device with several drives keeps its address. If the own address is
+  also written as number, those lines belong to the same device.
+- The drive is 0 to 9, see "Drive semantics" above, or "*" for all
+  partitions of a container image (see "Container images" below), or
+  "LP" for an LP device (see "LP devices" below). At most 8 devices,
+  LP devices included.
+- The path is written like the argument of the CD command (CMD
+  syntax): "//" starts at the root directory, every other path is
+  relative, e.g. "/GAMES/", "GAMES.D64" or ":GAMES.D64", and an empty
+  path is the start directory itself. DRIVES.CFG has no current
+  directory, so relative paths start at the root directory there as
+  well. A partition number in front of it selects the FAT partition of
+  the card, e.g. "2//BACKUP/", the default is the first one. If the path
+  ends with a disk image, the drive is that image.
+- Names are written as the computer shows them: the line is converted
+  from ASCII to PETSCII and resolved like a CD command typed on the
+  computer, in the current extension mode (see XE). So a long file name
+  is given as such, never as an 8.3 short name.
+- Every line that does not match this pattern is a comment, usually
+  starting with '#'. A comment after a path is not possible, it would
+  become part of the path. Lines longer than the command buffer
+  (CONFIG_COMMAND_BUFFER_SIZE) are ignored.
+- If a drive is listed twice, the first line counts. Lines of a CBM DOS
+  2 device for drives above 1 are ignored.
+- With CONFIG_MD_IDENT a line "address:XR = identity" sets the drive
+  identity of the device, see "Drive identity" above. The first valid
+  XR line of a device counts, an invalid one is a comment. When XW
+  stores an address change (see below), the XR line of the device gets
+  the new address like its drive lines.
+- Do not give the same disk image to two drives, writing to it from
+  both drives corrupts it.
+
+The file is read at power-on and after every card change, unless this
+is switched off with XVA- (see below). A drive whose path does not exist,
+or names a file that is neither a directory nor a disk image, is
+missing. A device without drives, or a CBM DOS 2 device whose drive 0
+is missing, does not exist. If no device is usable, sd2iec stays a
+single drive.
+
+Drives by command
+-----------------
+The XV commands (see "X: Extended commands" above) set up drives without
+DRIVES.CFG, e.g. from a BASIC program:
+
+  10 OPEN 1,8,15
+  20 PRINT#1,"XV+9:0=//CBM8050/DISK1.D80"
+  30 PRINT#1,"XV+9:1=//CBM8050/DISK2.D80"
+  40 PRINT#1,"XV+10:1=//GAMES/"
+  50 INPUT#1,E,E$,T,S:PRINT E;E$
+  60 CLOSE 1
+
+The drives set up by command are not stored anywhere. To have them
+again, run such a program again; there is no need to save them. A card
+change discards them, then DRIVES.CFG is read unless XVA- is set.
+
+The first XV+ turns the single drive into a device: it keeps its
+address, gets each FAT partition of the card as a drive with CMD
+semantics (as far as the pool allows) and keeps its current
+directories, mounted images and open files. This device has fixed
+drives, it can only be deleted as a whole, and the first XV+ must not
+use its address (30,SYNTAX ERROR). To set up drives for the own address
+anyway, set them up for a temporary address (e.g. 30), delete the
+original device from there (XV-8 sent to device 30) and change the
+address with U0>.
+
+Deleting a drive closes all files of its device and writes back its disk
+image, like switching off a real drive. A device may delete itself, then
+it is gone like a drive that was switched off. When no device is left,
+sd2iec is a single drive again, like after a card change, with 00,OK in
+the error channel. XV- deletes all devices at once.
+
+Container images
+----------------
+With CONFIG_MD_CONTAINERS=y (in addition to CONFIG_MULTIDRIVE=y; none
+of the configs/config-* files enables it) a device can be a CMD drive
+with all partitions of a container image: D1M, D2M and D4M images of a
+CMD FD-2000/FD-4000, RL images of a CMD RAMLink (tech preview, see
+below) and DHD images of a CMD HD (see below). The drive is "*":
+
+  10:* = //GAMES/COLLECTION.D4M
+
+or XV+10:*=//GAMES/COLLECTION.D4M. Each partition of the types 1541,
+1571, 1581 and native in the partition table of the image becomes a
+drive, the drive number is its partition number. The first partition is
+current at the start, CP selects the others as usual. Partitions of
+other types (CP/M, print buffer, ...) are left out. $=P lists the
+partitions with their names from the table, and the system partition.
+
+- The container is mounted completely or not at all: if a partition is
+  invalid, the device is not set up. If not all partitions can become
+  drives, because the pool of drives is too small or a partition number
+  is above 31, the device is not set up either (70,NO CHANNEL), unless
+  the line has a "!" in front of the address:
+
+    !10:* = //HD.DHD        XV+!10:*=//HD.DHD
+
+  Then the partitions are mounted in the order of the table as long as
+  there are drives, and the others are left out. Each partition takes a
+  drive of the pool, so the pool should be large enough, e.g.
+  CONFIG_MAX_PARTITIONS=20 (at most 16 drives). XW keeps the "!".
+- Such a device has nothing but the partitions of its container: a "*"
+  line for an address that already has drives (or the other way round)
+  is ignored, XV+ and XV-a:d give 30,SYNTAX ERROR. XV-a deletes it.
+- A partition behaves like a disk image of its type and size and cannot
+  grow beyond its end. N: formats it within its size. It cannot be left
+  with CD<left arrow>, and the disk swap list does not work on it.
+- The partition table itself cannot be changed: no creating, deleting
+  or renaming of partitions.
+- CD into a container file does not make it such a device, it lists
+  its partitions to enter one of them, see XI.
+- CMD HD images (DHD) need CONFIG_MD_DHD=y in addition (not in the
+  configs either). The system area is found by its signature on a 64 KB
+  boundary (0x30000 in all images known), the partition table through
+  its parameter block. Partitions may lie anywhere in the file, also
+  beyond 16 MB (this costs 2 bytes of RAM per drive of the pool). A CMD
+  HD can have up to 254 partitions, those numbered above 31 can only be
+  left out with "!", see above.
+- RL is a tech preview: only images of the plain RAMLink layout are
+  recognized, the larger RLXL type is not supported at all.
+
+LP devices
+----------
+With CONFIG_MD_LP=y (in addition to CONFIG_MULTIDRIVE=y; none of the
+configs/config-* files enables it) an address can be an LP device: like
+a printer or a plotter it only listens, and everything sent to it is
+appended to a file on the card. What a printer would have made of it is
+up to a program on a computer that knows that printer: sd2iec only
+records what happened on the bus.
+
+  4:LP = //PRINT/LOG,S          XV+4:LP=//PRINT/LOG,S
+
+The path is written like for a drive, followed by the name of the file
+and optionally its type: ,S (the default), ,P or ,U. The file is a
+normal file of that directory: it is created if it does not exist and
+appended to otherwise, it follows the XE mode like any file written
+with OPEN, and a drive can read it like any other file. It must be in a
+FAT directory, not in an image. The address must be one of 4..30 and
+not the own address of sd2iec; the first line of an address in
+DRIVES.CFG decides if it is a drive or an LP device.
+
+- The file is never changed automatically: everything goes into it,
+  also after CLOSE. A new file needs another XV+ (XV-4 first).
+- Two seconds after the last byte the data is written to the card, so
+  switching off afterwards loses nothing.
+- An LP device never talks and has no error channel. A write error
+  (card full, write protected) lights the error LED, the data of that
+  transfer is lost; the next one tries again.
+- It uses a drive of the pool and a buffer while it has data.
+- IEC bus only: on the IEEE-488 bus (petSD+, cbmSD-mini) an LP
+  address is ignored.
+
+The file holds the bytes as sent, a 0x00 byte starts an event, the byte
+after it says which one:
+
+  00 00              a data byte 0x00
+  00 01 hh ll        pause of hhll seconds before what follows (at least
+                     one second, 65535: at least that long)
+  00 02 y m d h n s  date and time from the clock (y since 1900, m 1-12)
+                     at the start and after a pause, only with a clock
+  00 03              the file was opened again (power-on, card change)
+  00 05 C P R T v    start of a new file, v: format version (2)
+  00 60+n            LISTEN with secondary address n, the following
+                     bytes came with it
+  00 70              LISTEN without secondary address, the following
+                     bytes came with it
+  00 e0+n            CLOSE of secondary address n
+  00 f0+n            OPEN of secondary address n, the following bytes
+                     are its "file name" (OPEN4,4,7,"...")
+
+Every LISTEN and every CLOSE writes its code, also without data and when
+it is the same as before. Files of format version 1 have the code
+only where it changed, two transfers on the same secondary address look
+like one there. doc/lp-format.txt describes the format in detail.
+
+Codes 04, 06..0f, 40..5f, 71..7f and 80..df are reserved without further
+bytes, 10..3f are reserved with a length byte and that many bytes, so a
+reader can skip codes it does not know. On Linux, a magic(5) line makes
+file(1) recognize such a file:
+
+  0  string  \x00\x05CPRT  sd2iec LP recording
+  >6 byte    x             \b, version %d
+
+Changing addresses
+------------------
+U0> and M-W 119 change the address of the addressed device until the
+next card change or reset. An address that is already taken or outside
+4..30 gives 30,SYNTAX ERROR. For the device with the own address this
+changes the address of sd2iec, which XW stores in the EEPROM as usual.
+
+XW also writes the new address of the addressed device into DRIVES.CFG,
+if the device comes from a line with a numeric address: only the address
+field of the lines of that device changes, everything else stays as it
+is. The file is written to DRIVES.TMP first and then renamed. If another
+device in the file has the new address, nothing is written (30,SYNTAX
+ERROR). With XVA- XW never touches DRIVES.CFG, and devices set up by XV+
+are never written into it, nor are the devices of a file read with
+XVL:name. Firmware built with CONFIG_MD_NO_ADDR_STORE=y never writes
+DRIVES.CFG on XW: the address is part of the configuration of the
+software anyway (GEOS, C64 OS), so it is changed in the file by hand.
+
+LCD menu
+--------
+On boards with the on-board display and menu (petSD+, cbmSD-mini) the
+main menu entry "Configure drives" replaces "Change device number". It
+lists the drives of DRIVES.CFG and allows to add and remove devices and
+drives, to change addresses and drive numbers and to choose a directory
+or disk image with a file browser (and the FAT partition, if the card
+has more than one). The own address is shown as *<address>, changing it
+changes the EEPROM address. "Save and exit" writes DRIVES.CFG line by
+line, own comments and blank lines are kept, and reads it again, also
+with XVA-. This discards the drives set up by command, which the menu
+does not show. Without DRIVES.CFG, changing only the address stores it
+in the EEPROM as before and no file is created.
+
+With multiple drives "Browse files" first asks for the drive to browse.
+The status screen shows all bus addresses instead of "Device ID".
+
+
+Card change
+-----------
+After a card change the drives set up by command are gone and the
+configuration of the new card is read (unless XVA- is set). A command
+that is still pending for an address which does not exist on the new
+card is discarded. The card change is also handled while the bus is
+idle, so the addresses of the new card answer right away.
+
+Failsafe start
+--------------
+Holding the NEXT button at power-on skips the configuration stored in
+the EEPROM. sd2iec then behaves as if XVA- was saved, so a DRIVES.CFG on
+the card is not read.
+
+Limitations
+-----------
+- Fast loaders are untested with more than one device.
+- The disk swap list (XS, AUTOSWAP.LST, swap buttons) belongs to the
+  device of the drive it was set up for: the buttons change the image
+  of that drive, CD and CP only end it on that device.
+- If the card has more FAT partitions than the pool has drives, the
+  single drive turned into a device by the first XV+ only gets the first
+  ones.
+
 
 Software fastloaders:
 =====================
@@ -818,6 +1475,7 @@ Note: Using sd2iec without an external crystal or similiar precise
   ------
   Wheels can be booted from any disk image type it supports. The correct
   rom emulation file (XR) MUST be set, especially for CMD HD emulation.
+  The TURBOBOOT of Wheels 64 4.4 on a 1581 disk ("Turbo81") is supported.
 
   Do not use the disk change feature to change disk images when HD emulation
   is in use - Wheels does not check for disk changes on that drive!
@@ -989,6 +1647,14 @@ Disk images are recognized by their file extension (.D64, .D41, .D71, .D81,
 .D80, .D82, .DNP) and their file size. D80 and D82 are the images of the
 8050 and 8250 drives.
 
+If the firmware was built with CONFIG_D67, .D67 images of the 2040/3040
+with DOS 1 are supported as well and can be created with N: the D64
+layout with 20 sectors on tracks 18-24 (690 blocks, 670 free), 176640
+bytes or 177330 with error info. Their DOS version byte is $01, which is
+not a soft write protection; EL:$ protects them with $3B. The partition
+directory shows them as type "67" ($=P:*=6 selects them). Formatted as
+NODISKEMU does, so the images can be exchanged with it.
+
 D41 images with more than 35 tracks can be mounted, if the additional
 data is a multiple of 17 sectors and within a maximum of 42 tracks total.
 It's up to the individual loader implementations to actually make use of
@@ -1032,6 +1698,62 @@ files, but creating new files and/or adding records to existing files
 may fail. REL files in disk images are not supported yet, only as files
 on a FAT medium. When x00 support is disabled the first byte of a REL
 file is assumed to be the record length.
+
+GEOS files and CVT:
+===================
+If the firmware was built with CONFIG_CVT, GEOS files can be stored on
+FAT as CVT files (the format of GEOS Convert, including the GeoConvert98
+format V2 and CVT files without INFO block). In disk images GEOS files
+are stored as GEOS files, as on a 1541, 1571 or 1581. The ,V open mode
+connects both: it delivers a file as a CVT, and a file written with ,V
+is a CVT.
+
+- CVT files on FAT
+  A file with the extension .CVT whose content is a valid CVT is shown
+  with the type and size of the original file and, with XEC- (the
+  default), with the name inside the CVT (see XEC). With XEC+ and
+  extension hiding the .CVT is removed from the FAT name. A .CVT file
+  that is not a valid CVT is a normal PRG file. A CVT whose name can't
+  be a FAT name gets the name of extension mode 5 (CONFIG_XE5 builds).
+
+  Opening a CVT normally behaves like a real drive: a sequential GEOS
+  file delivers only its data, a VLIR file can not be read this way.
+  ET:name,V turns a file into a CVT (renames it to .CVT), ET:name,P
+  turns a CVT into a normal PRG file containing the CVT. A shifted
+  letter (e.g. shifted P) changes the type inside the CVT, the type the
+  directory shows, and the file stays a CVT. An x00 file can't become a
+  CVT, its header is in the way (64,FILE TYPE MISMATCH).
+
+- The ,V open mode
+  OPEN 2,8,2,"NAME,V" delivers the file as a CVT stream: a CVT on FAT as
+  it is stored; any other file on FAT and any file in a disk image as if
+  it was stored as a CVT (the signature block, INFO block and RECORD
+  block are created from the directory entry and the GEOS sectors).
+  Files of all types can be read this way, including REL files.
+
+  OPEN 2,8,2,"NAME,V,W" writes a CVT: on FAT it is stored as NAME.CVT,
+  the content is not checked. In a disk image it is written as a PRG
+  file and converted into the GEOS file when it is closed; the file then
+  gets the name, date and flags from the CVT. If the conversion is not
+  possible the PRG file is kept and the error channel says why.
+  Appending (,A), modifying (,M) and REL files (,L) are not possible
+  with ,V (31,SYNTAX ERROR). M2I images and the EEPROM file system have
+  no CVT support (31,SYNTAX ERROR).
+
+- VLIR records
+  Single records of a VLIR file can be read with P, either on a channel
+  opened with ,V or by selecting the record with P on channel 15 before
+  the file is opened or copied (see P).
+
+- Conversion and copying
+  CCVT copies files as CVT, e.g. from a disk image to FAT and back (see
+  C). In a disk image, EC:name,C converts the GEOS file into a CVT that
+  is stored as a PRG file of the same name, EC:name,G converts such a
+  PRG file back into the GEOS file. Both are done in place in the image,
+  only one or two sectors are allocated or freed. A CVT with additional
+  sectors behind the last VLIR record is regarded as damaged and is not
+  converted. On FAT, ,C and ,G are not possible (31,SYNTAX ERROR), a CVT
+  file on FAT already is that form.
 
 READ/WRITE support:
 ===================

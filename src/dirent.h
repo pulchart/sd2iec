@@ -53,6 +53,25 @@
 /* Internal file type used to force files without header on FAT (for M2I) */
 #define TYPE_RAW 15
 
+/* Pseudo type for change_type (ET:name,V): the file is a GEOS CVT. It is */
+/* the index of "CVT" in filetypes[], a file never has this type.         */
+#define TYPE_CVT 14
+
+/* Flag in the newtype of change_type: the type inside the file is meant, if */
+/* it has one (a CVT). A file system without that ignores (masks) the flag.  */
+#define CHTYPE_INNER 0x80
+
+/* Flag in the newtype of change_type: not a new type, but convert the file  */
+/* (EC:name,C/G). With TYPE_CVT: GEOS file -> CVT, with TYPE_DEL: CVT ->     */
+/* GEOS file. A file system that can't do that sets error 31.                */
+#define CHTYPE_CONVERT 0x40
+
+#ifdef CONFIG_D67
+/* Partition directory: type of a D67 image, the last entry of          */
+/* filetypes[] (12 to 14 are taken or reserved). Never a file type.     */
+#define TYPE_D67 15
+#endif
+
 /// Hidden is an unused bit on CBM
 #define FLAG_HIDDEN (1<<5)
 #define FLAG_RO     (1<<6)
@@ -141,6 +160,12 @@ typedef enum {
   OPSTYPE_M2I,
   OPSTYPE_DXX,
   OPSTYPE_EEFS
+#ifdef CONFIG_CVT
+  , OPSTYPE_FAT_CVT /* GEOS CVT file, can never be a disk image */
+#endif
+#ifdef CONFIG_MD_CONTAINERS
+  , OPSTYPE_CTR     /* partition of a container entered with CD */
+#endif
 } opstype_t;
 
 /**
@@ -181,6 +206,9 @@ typedef struct {
     struct {
       uint32_t cluster;
       uint8_t  realname[8+3+1+1];
+#ifdef CONFIG_MD_CONTAINERS
+      uint8_t  size64k;       /* file size in 64 KB units (DNP tracks), max 255 */
+#endif
     } fat;
     struct {
       struct d64dh dh;
@@ -188,6 +216,11 @@ typedef struct {
     struct {
       uint16_t offset;
     } m2i;
+#ifdef CONFIG_MD_CONTAINERS
+    struct {
+      uint8_t  num;             /* partition number */
+    } ctr;
+#endif
   } pvt;
 } cbmdirent_t;
 
@@ -226,6 +259,9 @@ typedef struct dh_s {
   union {
     DIRC         fat;
     uint16_t     m2i;
+#ifdef CONFIG_MD_CONTAINERS
+    uint16_t     ctr;           /* next partition table entry */
+#endif
     struct d64dh d64;
     eefs_dir_t   eefs;
   } dir;
@@ -269,7 +305,8 @@ struct param_s {
 
 /**
  * struct partition_t - per-partition data
- * @fatfs      : FatFs per-drive/partition structure
+ * @fatfs      : pointer to the FatFs volume structure this partition lives on
+ *               (several partitions may share one volume, see fatvol[])
  * @current_dir: current directory on FAT as seen by sd2iec
  * @fop        : pointer to the fileops structure for this partition
  * @imagehandle: file handle of a mounted image file on this partition
@@ -279,7 +316,7 @@ struct param_s {
  * This data structure holds per-partition data.
  */
 typedef struct partition_s {
-  FATFS                  fatfs;
+  FATFS                  *fatfs;
   dir_t                  current_dir;
   const struct fileops_s *fop;
   FIL                    imagehandle;

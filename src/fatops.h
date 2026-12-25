@@ -53,6 +53,16 @@ uint8_t  fat_petscii_length(const uint8_t *name);
 #endif
 
 extern const fileops_t fatops;
+
+#ifndef CONFIG_NO_FAST_COPY
+/* C: copies the rest of a FAT file into another one, 2 if not possible */
+uint8_t fat_copy_fast(buffer_t *src, buffer_t *dst);
+#endif
+
+#ifdef CONFIG_EINFO
+/* E?: what a file is on FAT (kind, physical names, canonical) */
+uint8_t fat_describe(path_t *path, cbmdirent_t *dent, uint8_t *typed, uint8_t *out);
+#endif
 extern uint8_t file_extension_mode;
 extern uint8_t file_extension_lock;
 
@@ -77,6 +87,15 @@ void    image_set_attrib(path_t *path, cbmdirent_t *dent, uint8_t mask, uint8_t 
 void    image_set_headername(path_t *path, uint8_t *newname, uint8_t *newid);
 void    image_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype);
 void    image_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname);
+/* The open file of a mounted image and its size. A partition of a */
+/* container image has the file of the container and its own size. */
+#ifdef CONFIG_MD_CONTAINERS
+FIL     *image_fil(uint8_t part);
+uint32_t image_size(uint8_t part);
+#else
+#  define image_fil(part)  (&partition[part].imagehandle)
+#  define image_size(part) f_size(&partition[part].imagehandle)
+#endif
 uint8_t image_read(uint8_t part, DWORD offset, void *buffer, uint16_t bytes);
 uint8_t image_write(uint8_t part, DWORD offset, void *buffer, uint16_t bytes, uint8_t flush);
 
@@ -89,9 +108,16 @@ typedef enum {
    IMG_IS_D80  = 1<<5,
    IMG_IS_D81  = 1<<4,
    IMG_IS_D82  = 1<<6
+#ifdef CONFIG_D67
+   , IMG_IS_D67 = 1<<7
+#endif
 } imgtype_t;
 
+#ifdef CONFIG_D67
+#define IMG_IS_DISK (IMG_IS_DNP|IMG_IS_D41|IMG_IS_D67|IMG_IS_D71|IMG_IS_D81)
+#else
 #define IMG_IS_DISK (IMG_IS_DNP|IMG_IS_D41|IMG_IS_D71|IMG_IS_D81)
+#endif
 
 imgtype_t check_imageext(uint8_t *name);
 

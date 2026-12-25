@@ -39,11 +39,19 @@
 #include "utils.h"
 #include "errormsg.h"
 #include "display_lcd.h"
+#ifdef CONFIG_MD_IDENT
+#  include "time.h"
+#  include "doscmd.h"
+#endif
 #ifdef CONFIG_ONBOARD_DISPLAY
 #  include "menu.h"
 #endif
 
 uint8_t current_error;
+#ifdef CONFIG_MULTIDRIVE
+uint8_t current_error_track;
+uint8_t current_error_sector;
+#endif
 uint8_t error_buffer[CONFIG_ERROR_BUFFER_SIZE];
 
 /// Version number string, will be added to message 73
@@ -191,6 +199,10 @@ void set_error_ts(uint8_t errornum, uint8_t track, uint8_t sector) {
   uint8_t i = 0;
 
   current_error = errornum;
+#ifdef CONFIG_MULTIDRIVE
+  current_error_track  = track;
+  current_error_sector = sector;
+#endif
   buffers[ERRORBUFFER_IDX].data     = error_buffer;
   buffers[ERRORBUFFER_IDX].lastused = 0;
   buffers[ERRORBUFFER_IDX].position = 0;
@@ -218,6 +230,13 @@ void set_error_ts(uint8_t errornum, uint8_t track, uint8_t sector) {
       msg = appendnumber(msg, (brace_mode >> XEB_WRITE_SHIFT) & 1);
       msg = appendbool(msg, 0, brace_mode & XEB_READ);
 #endif
+#ifdef CONFIG_CVT
+      *msg++ = 'E';
+      msg = appendbool(msg, 'C', globalflags2 & CVT_FSNAME);
+#endif
+#ifdef CONFIG_CMD_LOG
+      msg = appendbool(msg, 'K', globalflags2 & CMD_LOG_ON);
+#endif
 
       *msg++ = 'I';
       msg = appendnumber(msg, image_as_dir);
@@ -229,15 +248,24 @@ void set_error_ts(uint8_t errornum, uint8_t track, uint8_t sector) {
       *msg++ = 'H';
       msg = appendbool(msg, 0, globalflags & D64_WITH_HIDDEN);
 
+#ifdef CONFIG_MULTIDRIVE
+      *msg++ = 'V';
+      msg = appendbool(msg, 'A', !(globalflags2 & MD_NOAUTO));
+#endif
+
 #ifdef CONFIG_LCD_WS0010
       *msg++ = 'O';
       msg = appendnumber(msg, oled_dim_time);
       *msg++ = ':';
 #endif
 
+#ifdef CONFIG_MD_IDENT
+      msg = ident_status(msg);
+#else
       *msg++ = 'R';
       ustrcpy(msg, rom_filename);
       msg += ustrlen(rom_filename);
+#endif
 
       break;
     case 1: // Drive Config
@@ -299,6 +327,30 @@ void set_error_ts(uint8_t errornum, uint8_t track, uint8_t sector) {
   lcd_update_disk_status();
 #endif
 }
+
+#ifdef CONFIG_EINFO
+/**
+ * set_error_text - set the error channel to a message with its own text
+ * @errornum: number of the message
+ * @text    : text of the message (RAM, 0-terminated)
+ *
+ * The message is "errornum,text,0,0" with CR. The text is cut if it
+ * does not fit into the error buffer.
+ */
+void set_error_text(uint8_t errornum, const uint8_t *text) {
+  uint8_t *msg;
+  uint8_t room = CONFIG_ERROR_BUFFER_SIZE - 9;   /* "nn," and ",0,0" CR 0 */
+
+  set_error(ERROR_OK);                           /* LED and buffer state */
+  msg = appendnumber(error_buffer, errornum);
+  *msg++ = ',';
+  while (*text && room--)
+    *msg++ = *text++;
+  memcpy_P(msg, PSTR(",0,0\r"), 6);
+  buffers[ERRORBUFFER_IDX].lastused = msg + 4 - error_buffer;
+  current_error = errornum;
+}
+#endif
 
 /* Callback for the error channel buffer */
 uint8_t set_ok_message(buffer_t *buf) {

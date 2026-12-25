@@ -35,6 +35,29 @@
 #include "ustring.h"
 #include "uart.h"
 #include "eeprom-conf.h"
+
+/* the flags of globalflags2 that XW saves. The flags2 byte only    */
+/* exists with CONFIG_CVT or CONFIG_MULTIDRIVE, so the EEPROM layout */
+/* of other builds stays as it was. Older firmware masks the byte    */
+/* with its own FLAGS2_SAVED, so a new flag is ignored there.        */
+#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
+#  ifdef CONFIG_CVT
+#    define FLAGS2_CVT   CVT_FSNAME
+#  else
+#    define FLAGS2_CVT   0
+#  endif
+#  ifdef CONFIG_MULTIDRIVE
+#    define FLAGS2_MD    MD_NOAUTO
+#  else
+#    define FLAGS2_MD    0
+#  endif
+#  ifdef CONFIG_MD_IDENT
+#    define FLAGS2_IDENT IDENT_WHEELS
+#  else
+#    define FLAGS2_IDENT 0
+#  endif
+#  define FLAGS2_SAVED (FLAGS2_CVT | FLAGS2_MD | FLAGS2_IDENT)
+#endif
 #ifdef CONFIG_LCD_WS0010
 #  include "display_lcd.h"
 #endif
@@ -44,6 +67,9 @@
 #endif
 
 uint8_t rom_filename[ROM_NAME_LENGTH+1];
+#ifdef CONFIG_MD_IDENT
+uint8_t rom_names[ROM_KEYS-1][ROM_NAME_LENGTH+1];
+#endif
 
 /**
  * struct storedconfig - in-eeprom data structure
@@ -58,11 +84,14 @@ uint8_t rom_filename[ROM_NAME_LENGTH+1];
  * @drvflags0  : 16 bits of drv mappings, organized as 4 nybbles.
  * @drvflags1  : 16 bits of drv mappings, organized as 4 nybbles.
  * @imagedirs  : Disk images-as-directory mode
- * @romname    : M-R rom emulation file name (zero-padded, but not terminated)
+ * @romname    : M-R rom emulation file name (zero-padded, but not terminated),
+ *               with CONFIG_MD_IDENT the one of identity VFAT
  * @active_bus : IEC or IEEE488
  * @menu_system_enabled : the buttons control the menu or set the device address
  * @lcd_contrast, @lcd_brightness : settings of the on-board display
  * @oled_dim   : seconds until the OLED dims, 0 always off, 255 always on
+ * @flags2     : subset of globalflags2 (XEC+/XEC-, XVA+/XVA-, XRW+/XRW-)
+ * @romnames   : CONFIG_MD_IDENT only: the files of 1541, 1571, 1581, FD4K
  *
  * This is the data structure for the contents of the EEPROM.
  *
@@ -90,6 +119,12 @@ static EEMEM struct {
 #endif
 #ifdef CONFIG_LCD_WS0010
   uint8_t  oled_dim;
+#endif
+#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
+  uint8_t  flags2;
+#endif
+#ifdef CONFIG_MD_IDENT
+  uint8_t  romnames[ROM_KEYS-1][ROM_NAME_LENGTH];
 #endif
 } __attribute__((packed)) storedconfig;
 
@@ -121,16 +156,28 @@ void read_configuration(void) {
   file_extension_mode  = 1;                    /* Store x00 extensions except for PRG */
   set_drive_config(get_default_driveconfig()); /* Set the default drive configuration */
   memset(rom_filename, 0, sizeof(rom_filename));
+#ifdef CONFIG_MD_IDENT
+  memset(rom_names, 0, sizeof(rom_names));
+#endif
 
 #ifdef CONFIG_ONBOARD_DISPLAY
   /* Failsafe: PREV and NEXT held at power-on (see main.c) keep the */
   /* defaults and leave the EEPROM alone                            */
-  if (eeprom_config_ignored)
+  if (eeprom_config_ignored) {
+#ifdef CONFIG_MULTIDRIVE
+    /* as if XVA- was saved: a DRIVES.CFG on the card is not read */
+    globalflags2 |= MD_NOAUTO;
+#endif
     return;
+  }
 #else
   /* Use the NEXT button to skip reading the EEPROM configuration */
   if (!(buttons_read() & BUTTON_NEXT)) {
     set_key(IGNORE_KEYS);
+#ifdef CONFIG_MULTIDRIVE
+    /* as if XVA- was saved: a DRIVES.CFG on the card is not read */
+    globalflags2 |= MD_NOAUTO;
+#endif
     return;
   }
 #endif
@@ -258,6 +305,21 @@ void read_configuration(void) {
     oled_dim_time = eeprom_read_byte(&storedconfig.oled_dim);
 #endif
 
+#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
+  /* the struct starts at EEPROM address 0, so the address is the offset */
+  if (size > (uintptr_t)&storedconfig.flags2) {
+    tmp = eeprom_read_byte(&storedconfig.flags2);
+    globalflags2 = (globalflags2 & (uint8_t)~FLAGS2_SAVED) | (tmp & FLAGS2_SAVED);
+  }
+#endif
+
+#ifdef CONFIG_MD_IDENT
+  /* the struct starts at EEPROM address 0, so the address is the offset */
+  if (size >= (uintptr_t)&storedconfig.romnames + sizeof(storedconfig.romnames))
+    for (i = 0; i < ROM_KEYS-1; i++)
+      eeprom_read_block(rom_names[i], &storedconfig.romnames[i], ROM_NAME_LENGTH);
+#endif
+
   /* Prevent problems due to accidental writes */
   eeprom_safety();
 
@@ -304,6 +366,15 @@ void write_configuration(void) {
 #endif
 #ifdef CONFIG_LCD_WS0010
   eeprom_write_byte(&storedconfig.oled_dim, oled_dim_time);
+#endif
+#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
+  eeprom_write_byte(&storedconfig.flags2, globalflags2 & FLAGS2_SAVED);
+#endif
+#ifdef CONFIG_MD_IDENT
+  for (i = 0; i < ROM_KEYS-1; i++) {
+    memset(rom_names[i]+ustrlen(rom_names[i]), 0, ROM_NAME_LENGTH+1-ustrlen(rom_names[i]));
+    eeprom_write_block(rom_names[i], &storedconfig.romnames[i], ROM_NAME_LENGTH);
+  }
 #endif
 
   /* Calculate checksum over EEPROM contents */

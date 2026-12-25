@@ -230,7 +230,7 @@ static int8_t m2i_readdir(dh_t *dh, cbmdirent_t *dent) {
       /* Let's annoy some users */
       FILINFO finfo;
 
-      FRESULT res = f_stat(&partition[dh->part].fatfs, ops_scratch + M2I_FATNAME_OFFSET, &finfo);
+      FRESULT res = f_stat(partition[dh->part].fatfs, ops_scratch + M2I_FATNAME_OFFSET, &finfo);
       if (res != FR_OK) {
         if (res == FR_NO_FILE)
           continue;
@@ -269,6 +269,13 @@ static uint8_t m2i_getdirlabel(path_t *path, uint8_t *label) {
 }
 
 static void m2i_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t modify) {
+#ifdef CONFIG_CVT
+  /* ,V and VLIR records: not here */
+  if (modify & (OPENFLAG_CVT | OPENFLAG_RECORD)) {
+    set_error(ERROR_SYNTAX_UNABLE);
+    return;
+  }
+#endif
   (void)modify;
 
   open_existing(path, dent, TYPE_RAW, buf, 0);
@@ -280,6 +287,13 @@ static void m2i_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer
   uint8_t *nameptr;
   uint8_t i;
   FRESULT res;
+
+#ifdef CONFIG_CVT
+  if (type == TYPE_CVT) {
+    set_error(ERROR_SYNTAX_UNABLE);
+    return;
+  }
+#endif
 
   /* Check for read-only image file */
   if (!(partition[path->part].imagehandle.flag & FA_WRITE)) {
@@ -338,7 +352,7 @@ static void m2i_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer
 
       finfo.lfn = NULL;
       /* See if it's already there */
-      res = f_stat(&partition[path->part].fatfs, ops_scratch + M2I_FATNAME_OFFSET, &finfo);
+      res = f_stat(partition[path->part].fatfs, ops_scratch + M2I_FATNAME_OFFSET, &finfo);
       if (res == FR_OK) {
         str = ops_scratch + M2I_FATNAME_OFFSET+7;
         /* Increment name */
