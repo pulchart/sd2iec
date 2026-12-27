@@ -45,8 +45,8 @@ tick_t getticks(void) {
   return tmp;
 }
 
-// Logical buttons
-static uint8_t active_keys;
+// Logical buttons, changed by the timer interrupt
+static volatile uint8_t active_keys;
 
 // Physical buttons
 rawbutton_t buttonstate;
