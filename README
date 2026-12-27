@@ -1029,8 +1029,8 @@ current partition and error channel. Each drive is a directory or a
 disk image on the card.
 
 Multi-drive support is a build option: add CONFIG_MULTIDRIVE=y to the
-configuration file of your device. None of the configs/config-* files
-enables it, as it needs additional flash and RAM. A sensible setting is
+configuration file of your device. It is on in the configs of
+the release builds. It needs additional flash and RAM. A sensible setting is
 CONFIG_MAX_PARTITIONS=9 and CONFIG_MAX_VOLUMES=2, which gives 8 drives
 on the first two FAT partitions of the card.
 

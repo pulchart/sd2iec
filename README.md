@@ -196,7 +196,7 @@ Subdirectories are converted after their contents, so the names for `CD` stay va
 
 ### Multiple drives
 
-With `CONFIG_MULTIDRIVE` sd2iec answers on up to 8 bus addresses. Each address is a device with its own drives, current partition and error channel, each drive is a directory or a disk image on the card. A sensible setting is `CONFIG_MAX_PARTITIONS=9` and `CONFIG_MAX_VOLUMES=2`: 8 drives on the first two FAT partitions. Without a configuration nothing changes.
+With `CONFIG_MULTIDRIVE` sd2iec answers on up to 8 bus addresses. Each address is a device with its own drives, current partition and error channel, each drive is a directory or a disk image on the card. It is on in all release builds, see [Builds](#builds) for the number of drives. Without a configuration nothing changes.
 
 `DRIVES.CFG` in the root of the first partition sets up the drives, one line `address:drive = path` each, address 0 is the own address:
 
@@ -255,7 +255,30 @@ Hold NEXT while powering on to skip the settings saved in the EEPROM. The firmwa
 
 The builds are for the ATmega1284P (128 KB flash), `uIEC` and `uIEC3` for the ATmega1281.
 
-The `uIEC` build mounts 15 partitions at most, the other builds keep the number of their config.
+Options of the release builds:
+
+| Build | Base | Drives | Containers | CVT | FAT partitions | P00 cache (bytes) |
+|---|---|---|---|---|---|---|
+| `uIEC` | yes | 11 | yes | - | 8 | - |
+| `uIEC3` | yes | 16 | yes | yes | 20 | - |
+| `larsp` | yes | 8 | yes | - | 4 | 8160 |
+| `plus` | yes | 8 | yes | - | 4 | 8160 |
+| `sw1` | yes | 8 | yes | yes | 4 | 8160 |
+| `sw2` | yes | 8 | yes | - | 4 | 8160 |
+| `evo2` | yes | 8 | yes | yes | 4 | 8160 |
+| `larsp-lcd` | yes | 8 | yes | yes | 4 | 8160 |
+| `evo2-lcd` | yes | 8 | yes | - | 4 | 8160 |
+| `larsp-oled` | yes | 8 | yes | - | 4 | 8160 |
+| `evo2-oled` | yes | 8 | yes | - | 4 | 8160 |
+| `petSD+` | yes | 8 | - | - | 2 | 2000 |
+| `cbmSDmini` | yes | 8 | - | - | 2 | 2820 |
+
+- Base: `CONFIG_D67`, `CONFIG_D64_VALIDATE`, `CONFIG_MD_IDENT` and `CONFIG_CMD_DUPLICATE`
+- Drives: `CONFIG_MULTIDRIVE`, the number is the most drives of all devices together, see [Multiple drives](#multiple-drives)
+- Containers: `CONFIG_MD_CONTAINERS`, without DHD images, see [Container images](#container-images)
+- CVT: `CONFIG_CVT`, see [GEOS files and CVT](#geos-files-and-cvt)
+
+A `-` under Containers or CVT means that the flash is too small for it together with the other options. To use it anyway, turn another option off in the config and build the firmware yourself. `CONFIG_MD_DHD`, `CONFIG_MD_LP` and `CONFIG_CMD_LOG` are off in all release builds.
 
 `CONFIG_XEB` is on in the configs `uIEC`, `uIEC3`, `larsp`, `sw1`, `sw2`, `petSD`, `XS-1541`, `arm2iec1`, `mbed` and `example`. `ET` and `EC` are in every build.
 
