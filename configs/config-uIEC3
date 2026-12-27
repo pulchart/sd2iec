@@ -81,3 +81,25 @@ CONFIG_LOADER_ULOAD4=y
 CONFIG_LOADER_GMA=y
 CONFIG_LOADER_TCS=y
 CONFIG_XEB=y
+
+# D67 disk images (2040/3040 with DOS 1)
+CONFIG_D67=y
+
+# V: validate Dxx images
+CONFIG_D64_VALIDATE=y
+
+# M-R answers as the drive that fits the mounted image
+CONFIG_MD_IDENT=y
+
+# D<dst>=<src>: duplicate a disk image
+CONFIG_CMD_DUPLICATE=y
+
+# Several device addresses and drives, set up in DRIVES.CFG or with XV
+CONFIG_MULTIDRIVE=y
+CONFIG_MAX_VOLUMES=20
+
+# D1M, D2M, D4M and RL images with all their partitions
+CONFIG_MD_CONTAINERS=y
+
+# GEOS files as CVT on FAT, the ,V open mode
+CONFIG_CVT=y
