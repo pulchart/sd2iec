@@ -34,6 +34,7 @@
 #include "diskchange.h"
 #include "diskio.h"
 #include "display.h"
+#include "eefs-ops.h"
 #include "doscmd.h"
 #include "errormsg.h"
 #include "ff.h"
@@ -1802,6 +1803,45 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
   return 0;
 }
 
+#ifdef CONFIG_MULTIDRIVE
+/**
+ * fat_in_use - check if a file is the mounted image of a drive
+ * @path: path of the file
+ * @dent: directory entry of the file
+ *
+ * Several drives can share a FAT volume, so one of them can reach the
+ * image another one has mounted. Returns 1 and sets error 60 for such a
+ * file, which must not be deleted or renamed, 0 otherwise.
+ */
+static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
+  uint8_t i;
+
+  /* nothing to compare: M2I entries and empty files have no cluster */
+  if (dent->opstype == OPSTYPE_M2I || dent->pvt.fat.cluster == 0)
+    return 0;
+
+  for (i = 0; i < max_part; i++) {
+    /* skip free slots, they still hold the image of a removed drive */
+    if (md_active && i < MD_MAX_SLOTS && md_slot_dev[i] == MD_NO_DEVICE)
+      continue;
+    if (partition[i].fop == &fatops
+#ifdef CONFIG_HAVE_EEPROMFS
+        || partition[i].fop == &eefs_ops
+#endif
+       )
+      continue;
+    if (image_fil(i)->obj.fs == partition[path->part].fatfs &&
+        image_fil(i)->obj.sclust == dent->pvt.fat.cluster) {
+      set_error(ERROR_WRITE_FILE_OPEN);
+      return 1;
+    }
+  }
+  return 0;
+}
+#else
+#  define fat_in_use(path, dent) 0
+#endif
+
 /**
  * fat_delete - Delete a file/directory on FAT
  * @path: path to the file/directory
@@ -1813,6 +1853,9 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
 uint8_t fat_delete(path_t *path, cbmdirent_t *dent) {
   FRESULT res;
   uint8_t *name;
+
+  if (fat_in_use(path, dent))
+    return 255;
 
   set_dirty_led(1);
   if (dent->pvt.fat.realname[0]) {
@@ -2260,6 +2303,9 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   UINT byteswritten;
   exttype_t exttype;
   uint8_t newlen;
+
+  if (fat_in_use(path, dent))
+    return;
 
   partition[path->part].fatfs->cdir = path->dir.fat;
 
@@ -3087,6 +3133,9 @@ static void fat_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype) {
   FRESULT  res;
   FILINFO  finfo;
 
+  if (fat_in_use(path, dent))
+    return;
+
 #ifdef CONFIG_CVT
   /* EC:name,C/G: a stored CVT is already the form a GEOS file has on FAT */
   if (newtype & CHTYPE_CONVERT) {
@@ -3201,6 +3250,9 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   FRESULT res;
   FILINFO finfo;
   uint8_t *x00ext = NULL;
+
+  if (fat_in_use(path, dent))
+    return;
 
   if (newname == NULL) {
     if (file_extension_mode == 1 || file_extension_mode == 2) {
