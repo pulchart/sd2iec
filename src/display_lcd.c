@@ -23,6 +23,7 @@
 
 #include "errormsg.h"
 #include "fatops.h"
+#include "eeprom-conf.h"
 #include "iec-bus.h"
 #include "parser.h"
 #include "timer.h"
@@ -37,7 +38,7 @@ static uint8_t hold;
 
 #ifdef CONFIG_LCD_WS0010
 /* Seconds without a change until the display dims, 0 always off, 255 always on */
-uint8_t oled_dim_time = 45;
+uint8_t oled_dim_time = OLED_DIM_DEFAULT;
 
 static tick_t  dim_last;
 static uint8_t dimmed;

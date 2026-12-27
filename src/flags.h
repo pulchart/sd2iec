@@ -72,8 +72,7 @@ extern uint8_t globalflags2;
                                 /* EEPROM without it keeps reading the file.   */
                                 /* Saved by XW (CONFIG_MULTIDRIVE)             */
 #define IDENT_WHEELS     (1<<3) /* XRW+: automatic drive identity as Wheels    */
-                                /* needs it. Saved by XW (CONFIG_MD_IDENT,     */
-                                /* with CONFIG_CVT or CONFIG_MULTIDRIVE)       */
+                                /* needs it. Saved by XW (CONFIG_MD_IDENT)     */
 
 /* Disk image-as-directory mode, defined in fileops.c */
 extern uint8_t image_as_dir;

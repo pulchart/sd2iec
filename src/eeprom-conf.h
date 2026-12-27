@@ -30,17 +30,20 @@
 
 #define ROM_NAME_LENGTH 16
 
+/* Seconds until the OLED dims, builds without an OLED store it too */
+#define OLED_DIM_DEFAULT 45
+
 extern uint8_t rom_filename[ROM_NAME_LENGTH+1];
 
-#ifdef CONFIG_MD_IDENT
 /* Drive identities (XR<key>:name, XR=<key>): rom_filename is the one */
 /* of VFAT, the others are kept in rom_names.                        */
-#  define ROM_1541   0
-#  define ROM_1571   1
-#  define ROM_1581   2
-#  define ROM_FD4K   3
-#  define ROM_VFAT   4
-#  define ROM_KEYS   5
+#define ROM_1541   0
+#define ROM_1571   1
+#define ROM_1581   2
+#define ROM_FD4K   3
+#define ROM_VFAT   4
+#define ROM_KEYS   5
+#ifdef CONFIG_MD_IDENT
 extern uint8_t rom_names[ROM_KEYS-1][ROM_NAME_LENGTH+1];
 #endif
 
