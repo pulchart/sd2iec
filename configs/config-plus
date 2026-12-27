@@ -96,3 +96,6 @@ CONFIG_MAX_VOLUMES=4
 
 # D1M, D2M, D4M and RL images with all their partitions
 CONFIG_MD_CONTAINERS=y
+
+# GEOS files as CVT on FAT, the ,V open mode
+CONFIG_CVT=y
