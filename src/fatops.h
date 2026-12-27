@@ -54,6 +54,11 @@ uint8_t  fat_petscii_length(const uint8_t *name);
 
 extern const fileops_t fatops;
 
+#ifdef CONFIG_CVT
+/* Non-zero if P selects a VLIR record on this channel */
+uint8_t fat_is_cvt_channel(buffer_t *buf);
+#endif
+
 #ifndef CONFIG_NO_FAST_COPY
 /* C: copies the rest of a FAT file into another one, 2 if not possible */
 uint8_t fat_copy_fast(buffer_t *src, buffer_t *dst);
