@@ -710,7 +710,7 @@ void iec_mainloop(void) {
           reset_key(KEY_RESET);
           free_multiple_buffers(FMB_USER);
           fs_reset();
-          previous_file_dirent.name[0] = 0;
+          clear_previous_files(0xff);
           set_error(ERROR_DOSVERSION);
         } else if (!IEC_ATN) {
           iec_data.bus_state = BUS_FOUNDATN;

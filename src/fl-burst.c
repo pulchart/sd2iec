@@ -80,7 +80,7 @@ void burst_fastload(void) {
   command_buffer[command_length] = '\0';
   clk_state = 0;
 
-  if (command_buffer[3] != '*' || !previous_file_dirent.name[0]) {
+  if (command_buffer[3] != '*' || !previous_file()) {
     /* Parse path and file name */
     if (parse_path(command_buffer+3, &path, &fname, 0)) {
       burst_send_byte(BURST_STATUS_FILE_NOT_FOUND);
@@ -94,11 +94,10 @@ void burst_fastload(void) {
       return;
     }
 
-    previous_file_path   = path;
-    previous_file_dirent = dent;
+    set_previous_file(&path, &dent);
   } else { // open previous file
-    path = previous_file_path;
-    dent = previous_file_dirent;
+    path = previous_file()->path;
+    dent = previous_file()->dent;
   }
 
   buf = alloc_buffer();

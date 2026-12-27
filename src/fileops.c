@@ -83,8 +83,13 @@ static void list_as_dir(cbmdirent_t *dent) {
 /* ------------------------------------------------------------------------- */
 
 uint8_t     image_as_dir;
-cbmdirent_t previous_file_dirent;
-path_t      previous_file_path;
+
+/* the file LOAD"*" opens again, one for each device */
+#ifdef CONFIG_MULTIDRIVE
+static previous_file_t previous_files[MD_MAX_DEVICES];
+#else
+static previous_file_t previous_files[1];
+#endif
 
 
 /* ------------------------------------------------------------------------- */
@@ -1045,6 +1050,27 @@ static uint8_t take_record_select(void) {
 }
 #endif
 
+previous_file_t *previous_file(void) {
+  previous_file_t *file = &previous_files[md_cur];
+
+  return file->dent.name[0] ? file : NULL;
+}
+
+void set_previous_file(path_t *path, cbmdirent_t *dent) {
+  previous_files[md_cur].path = *path;
+  previous_files[md_cur].dent = *dent;
+}
+
+void clear_previous_file(void) {
+  previous_files[md_cur].dent.name[0] = 0;
+}
+
+void clear_previous_files(uint8_t part) {
+  for (uint8_t i = 0; i < sizeof(previous_files) / sizeof(previous_files[0]); i++)
+    if (part == 0xff || part == previous_files[i].path.part)
+      previous_files[i].dent.name[0] = 0;
+}
+
 /**
  * file_open_previous - reopens the last opened file
  *
@@ -1052,8 +1078,8 @@ static uint8_t take_record_select(void) {
  * The secondary address for this is always 0.
  */
 void file_open_previous(void) {
-  cbmdirent_t dent = previous_file_dirent;
-  path_t      path = previous_file_path;
+  cbmdirent_t dent = previous_files[md_cur].dent;
+  path_t      path = previous_files[md_cur].path;
   buffer_t *buf = alloc_buffer();
 
   if (!buf)
@@ -1068,7 +1094,7 @@ void file_open_previous(void) {
   open_read(&path, &dent, buf, 0);
 #endif
   if (free_unopened_buffer(buf))
-    previous_file_dirent.name[0] = 0;
+    clear_previous_file();
 }
 
 /**
@@ -1140,7 +1166,7 @@ void file_open(uint8_t secondary) {
   if (secondary         == 0 &&
       command_length    == 1 &&
       command_buffer[0] == '*') {
-    if (previous_file_dirent.name[0]) {
+    if (previous_file()) {
       /* previous file is valid */
       file_open_previous();
       return;
@@ -1450,8 +1476,6 @@ void file_open(uint8_t secondary) {
   if (free_unopened_buffer(buf))
     return;
 
-  if (secondary <= 1) {
-    previous_file_path   = path;
-    previous_file_dirent = dent;
-  }
+  if (secondary <= 1)
+    set_previous_file(&path, &dent);
 }
