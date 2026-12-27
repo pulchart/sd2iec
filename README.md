@@ -261,17 +261,17 @@ Options of the release builds:
 |---|---|---|---|---|---|---|
 | `uIEC` | yes | 11 | yes | - | 8 | - |
 | `uIEC3` | yes | 16 | yes | yes | 20 | - |
-| `larsp` | yes | 8 | yes | - | 4 | 8160 |
-| `plus` | yes | 8 | yes | - | 4 | 8160 |
+| `larsp` | yes | 8 | yes | yes | 4 | 8160 |
+| `plus` | yes | 8 | yes | yes | 4 | 8160 |
 | `sw1` | yes | 8 | yes | yes | 4 | 8160 |
-| `sw2` | yes | 8 | yes | - | 4 | 8160 |
+| `sw2` | yes | 8 | yes | yes | 4 | 8160 |
 | `evo2` | yes | 8 | yes | yes | 4 | 8160 |
 | `larsp-lcd` | yes | 8 | yes | yes | 4 | 8160 |
-| `evo2-lcd` | yes | 8 | yes | - | 4 | 8160 |
-| `larsp-oled` | yes | 8 | yes | - | 4 | 8160 |
-| `evo2-oled` | yes | 8 | yes | - | 4 | 8160 |
+| `evo2-lcd` | yes | 8 | yes | yes | 4 | 8160 |
+| `larsp-oled` | yes | 8 | yes | yes | 4 | 8160 |
+| `evo2-oled` | yes | 8 | yes | yes | 4 | 8160 |
 | `petSD+` | yes | 8 | - | - | 2 | 2000 |
-| `cbmSDmini` | yes | 8 | - | - | 2 | 2820 |
+| `cbmSDmini` | yes | 8 | yes | - | 2 | 2820 |
 
 - Base: `CONFIG_D67`, `CONFIG_D64_VALIDATE`, `CONFIG_MD_IDENT` and `CONFIG_CMD_DUPLICATE`
 - Drives: `CONFIG_MULTIDRIVE`, the number is the most drives of all devices together, see [Multiple drives](#multiple-drives)
