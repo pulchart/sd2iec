@@ -1,0 +1,39 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "group:all",
+    ":semanticCommitTypeAll(ci)"
+  ],
+  "forkProcessing": "enabled",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Fedora of the CI jobs, with the avr-gcc that builds the firmware",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "registry\\.fedoraproject\\.org/fedora:(?<currentValue>\\d+)"
+      ],
+      "depNameTemplate": "fedora",
+      "datasourceTemplate": "endoflife-date"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Fedora releases come from endoflife.date, the image tags also have prereleases",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "registry.fedoraproject.org/fedora"
+      ],
+      "enabled": false
+    }
+  ],
+  "schedule": [
+    "after 4am and before 8am"
+  ],
+  "timezone": "UTC"
+}
