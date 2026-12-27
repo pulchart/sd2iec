@@ -166,6 +166,12 @@ ARCH_CFLAGS += -fno-split-wide-types
 #ARCH_CFLAGS += -fno-toplevel-reorder
 endif
 
+# link time optimisation, one partition avoids a gcc warning
+ARCH_CFLAGS += -flto -flto-partition=one
+
+# no offsets on the X register, AVR has to emulate them, saves flash
+ARCH_CFLAGS += -mstrict-X
+
 #---------------- Config ----------------
 ifeq ($(CONFIG_STACK_TRACKING),y)
   ARCH_CFLAGS += -finstrument-functions
