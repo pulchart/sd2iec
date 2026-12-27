@@ -98,8 +98,9 @@ CONFIG_CMD_DUPLICATE=y
 CONFIG_MULTIDRIVE=y
 CONFIG_MAX_VOLUMES=20
 
-# D1M, D2M, D4M and RL images with all their partitions
+# D1M, D2M, D4M, RL and DHD images with all their partitions
 CONFIG_MD_CONTAINERS=y
+CONFIG_MD_DHD=y
 
 # GEOS files as CVT on FAT, the ,V open mode
 CONFIG_CVT=y

@@ -269,16 +269,16 @@ Options of the release builds:
 | `larsp-lcd` | yes | 8 | yes | yes | 4 | 8160 |
 | `evo2-lcd` | yes | 8 | yes | yes | 4 | 8160 |
 | `larsp-oled` | yes | 8 | yes | yes | 4 | 8160 |
-| `evo2-oled` | yes | 8 | yes | yes | 4 | 8160 |
+| `evo2-oled` | yes | 8 | yes, no DHD | yes | 4 | 8160 |
 | `petSD+` | yes | 8 | - | - | 2 | 2000 |
 | `cbmSDmini` | yes | 8 | yes | - | 2 | 2820 |
 
 - Base: `CONFIG_D67`, `CONFIG_D64_VALIDATE`, `CONFIG_MD_IDENT` and `CONFIG_CMD_DUPLICATE`
 - Drives: `CONFIG_MULTIDRIVE`, the number is the most drives of all devices together, see [Multiple drives](#multiple-drives)
-- Containers: `CONFIG_MD_CONTAINERS`, without DHD images, see [Container images](#container-images)
+- Containers: `CONFIG_MD_CONTAINERS`, with `CONFIG_MD_DHD` for DHD images except in `evo2-oled`, see [Container images](#container-images)
 - CVT: `CONFIG_CVT`, see [GEOS files and CVT](#geos-files-and-cvt)
 
-A `-` under Containers or CVT means that the flash is too small for it together with the other options. To use it anyway, turn another option off in the config and build the firmware yourself. `CONFIG_MD_DHD`, `CONFIG_MD_LP` and `CONFIG_CMD_LOG` are off in all release builds.
+A `-` under Containers or CVT means that the flash is too small for it together with the other options. To use it anyway, turn another option off in the config and build the firmware yourself. `evo2-oled` has no room for `CONFIG_MD_DHD`. `CONFIG_MD_LP` and `CONFIG_CMD_LOG` are off in all release builds.
 
 `CONFIG_XEB` is on in the configs `uIEC`, `uIEC3`, `larsp`, `sw1`, `sw2`, `petSD`, `XS-1541`, `arm2iec1`, `mbed` and `example`. `ET` and `EC` are in every build.
 
