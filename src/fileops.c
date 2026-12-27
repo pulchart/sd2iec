@@ -1177,6 +1177,10 @@ void file_open(uint8_t secondary) {
     implicit_type = 1;
   }
 
+  /* a listing with $= has options with commas, load_directory needs them */
+  if (secondary == 0 && command_buffer[0] == '$' && command_buffer[1] == '=')
+    i = 2;
+
   /* check file type and mode */
   while(i++ < 2 && *ptr && (ptr = ustrchr(ptr, ','))) {
     *ptr = 0;
