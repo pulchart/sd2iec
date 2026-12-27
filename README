@@ -1222,10 +1222,9 @@ partitions with their names from the table, and the system partition.
   or renaming of partitions.
 - CD into a container file does not make it such a device, it lists
   its partitions to enter one of them, see XI.
-- CMD HD images (DHD) need CONFIG_MD_DHD=y in addition (not in the
-  configs either). The system area is found by its signature on a 64 KB
-  boundary (0x30000 in all images known), the partition table through
-  its parameter block. Partitions may lie anywhere in the file, also
+- CMD HD images (DHD) need CONFIG_MD_DHD=y in addition. The system area
+  is found by its signature on a 64 KB boundary (0x30000 in all images
+  known), the partition table through its parameter block. Partitions may lie anywhere in the file, also
   beyond 16 MB (this costs 2 bytes of RAM per drive of the pool). A CMD
   HD can have up to 254 partitions, those numbered above 31 can only be
   left out with "!", see above.
