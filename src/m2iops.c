@@ -230,6 +230,7 @@ static int8_t m2i_readdir(dh_t *dh, cbmdirent_t *dent) {
       /* Let's annoy some users */
       FILINFO finfo;
 
+      finfo.lfn = NULL;
       partition[dh->part].fatfs->cdir = partition[dh->part].current_dir.fat;
       FRESULT res = f_stat(partition[dh->part].fatfs, ops_scratch + M2I_FATNAME_OFFSET, &finfo);
       if (res != FR_OK) {

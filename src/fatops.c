@@ -2414,6 +2414,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     if (x00ext == NULL || !strcasecmp((char *)ops_scratch, (char *)dent->pvt.fat.realname))
       return;
 
+    finfo.lfn = NULL;
     res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
     while (res == FR_OK) {
       /* The name found is this file, it is named correctly already */
@@ -3194,6 +3195,7 @@ static void fat_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype) {
     x00ext = build_name(ops_scratch, newtype, BN_X00RENAME) - 1;
 
     /* Find a free sequence number */
+    finfo.lfn = NULL;
     res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
     while (res == FR_OK) {
       *x00ext += 1;
@@ -3321,6 +3323,7 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       if (!rename_name_fits(newname))
         return;
 
+      finfo.lfn = NULL;
       res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
       while (res == FR_OK) {
         *x00ext += 1;
