@@ -23,6 +23,7 @@
 
 */
 
+#include <stddef.h>
 #include <string.h>
 #include "config.h"
 #include "arch-eeprom.h"
@@ -36,11 +37,8 @@
 #include "uart.h"
 #include "eeprom-conf.h"
 
-/* the flags of globalflags2 that XW saves. The flags2 byte only    */
-/* exists with CONFIG_CVT or CONFIG_MULTIDRIVE, so the EEPROM layout */
-/* of other builds stays as it was. Older firmware masks the byte    */
-/* with its own FLAGS2_SAVED, so a new flag is ignored there.        */
-#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
+/* the flags of globalflags2 that XW saves */
+#ifdef NEED_GLOBALFLAGS2
 #  ifdef CONFIG_CVT
 #    define FLAGS2_CVT   CVT_FSNAME
 #  else
@@ -91,12 +89,15 @@ uint8_t rom_names[ROM_KEYS-1][ROM_NAME_LENGTH+1];
  * @lcd_contrast, @lcd_brightness : settings of the on-board display
  * @oled_dim   : seconds until the OLED dims, 0 always off, 255 always on
  * @flags2     : subset of globalflags2 (XEC+/XEC-, XVA+/XVA-, XRW+/XRW-)
- * @romnames   : CONFIG_MD_IDENT only: the files of 1541, 1571, 1581, FD4K
+ * @romnames   : rom files of the identities 1541, 1571, 1581, FD4K
  *
  * This is the data structure for the contents of the EEPROM.
  *
  * Do not remove any fields!
  * Only add fields at the end!
+ * Every build has all fields at the same offset, a build without the
+ * feature stores its default. Only the four bytes after romname differ
+ * between boards with an on-board display and the others.
  */
 static EEMEM struct {
   uint8_t  dummy;
@@ -116,17 +117,22 @@ static EEMEM struct {
   uint8_t  menu_system_enabled;
   uint8_t  lcd_contrast;
   uint8_t  lcd_brightness;
-#endif
-#ifdef CONFIG_LCD_WS0010
+#else
   uint8_t  oled_dim;
+  uint8_t  reserved[3];
 #endif
-#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
   uint8_t  flags2;
-#endif
-#ifdef CONFIG_MD_IDENT
   uint8_t  romnames[ROM_KEYS-1][ROM_NAME_LENGTH];
-#endif
 } __attribute__((packed)) storedconfig;
+
+/* Offsets of released firmware, they must not change */
+#ifdef CONFIG_ONBOARD_DISPLAY
+_Static_assert(offsetof(__typeof__(storedconfig), active_bus) == 30, "EEPROM layout changed");
+#else
+_Static_assert(offsetof(__typeof__(storedconfig), oled_dim) == 30, "EEPROM layout changed");
+#endif
+_Static_assert(offsetof(__typeof__(storedconfig), flags2)   == 34, "EEPROM layout changed");
+_Static_assert(offsetof(__typeof__(storedconfig), romnames) == 35, "EEPROM layout changed");
 
 /**
  * read_configuration - reads configuration from EEPROM
@@ -305,17 +311,15 @@ void read_configuration(void) {
     oled_dim_time = eeprom_read_byte(&storedconfig.oled_dim);
 #endif
 
-#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
-  /* the struct starts at EEPROM address 0, so the address is the offset */
-  if (size > (uintptr_t)&storedconfig.flags2) {
+#ifdef NEED_GLOBALFLAGS2
+  if (size > 34) {
     tmp = eeprom_read_byte(&storedconfig.flags2);
     globalflags2 = (globalflags2 & (uint8_t)~FLAGS2_SAVED) | (tmp & FLAGS2_SAVED);
   }
 #endif
 
 #ifdef CONFIG_MD_IDENT
-  /* the struct starts at EEPROM address 0, so the address is the offset */
-  if (size >= (uintptr_t)&storedconfig.romnames + sizeof(storedconfig.romnames))
+  if (size > 98)
     for (i = 0; i < ROM_KEYS-1; i++)
       eeprom_read_block(rom_names[i], &storedconfig.romnames[i], ROM_NAME_LENGTH);
 #endif
@@ -364,17 +368,28 @@ void write_configuration(void) {
   eeprom_write_byte(&storedconfig.lcd_contrast, lcd_contrast);
   eeprom_write_byte(&storedconfig.lcd_brightness, lcd_brightness);
 #endif
-#ifdef CONFIG_LCD_WS0010
+#ifndef CONFIG_ONBOARD_DISPLAY
+#  ifdef CONFIG_LCD_WS0010
   eeprom_write_byte(&storedconfig.oled_dim, oled_dim_time);
+#  else
+  eeprom_write_byte(&storedconfig.oled_dim, OLED_DIM_DEFAULT);
+#  endif
+  for (i = 0; i < sizeof(storedconfig.reserved); i++)
+    eeprom_write_byte(&storedconfig.reserved[i], 0);
 #endif
-#if defined(CONFIG_CVT) || defined(CONFIG_MULTIDRIVE)
+#ifdef NEED_GLOBALFLAGS2
   eeprom_write_byte(&storedconfig.flags2, globalflags2 & FLAGS2_SAVED);
+#else
+  eeprom_write_byte(&storedconfig.flags2, 0);
 #endif
 #ifdef CONFIG_MD_IDENT
   for (i = 0; i < ROM_KEYS-1; i++) {
     memset(rom_names[i]+ustrlen(rom_names[i]), 0, ROM_NAME_LENGTH+1-ustrlen(rom_names[i]));
     eeprom_write_block(rom_names[i], &storedconfig.romnames[i], ROM_NAME_LENGTH);
   }
+#else
+  for (i = 0; i < sizeof(storedconfig.romnames); i++)
+    eeprom_write_byte(&storedconfig.romnames[0][0] + i, 0);
 #endif
 
   /* Calculate checksum over EEPROM contents */
