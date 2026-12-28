@@ -229,7 +229,7 @@ class Create(TestCase):
         self.assertEqual(self.card.listing(), ["NEW.D41"])
         self.card.image("NEW.D41").check()
 
-    @each("NEW.D64", "NEW.D64,A", "NEW.D64,ABC", "NEW.DNP", "NEW.DNP,99", "NEW.DNP,256", "NEW.DNP,1A0")
+    @each("NEW.D64", "NEW.D64,A", "NEW.D64,ABC", "NEW.DNP", "NEW.DNP,99", "NEW.DNP,000", "NEW.DNP,256", "NEW.DNP,1A0")
     def test_wrong_id(self, name):
         """N:{} gives 30 and creates nothing."""
         dev = self.start({})
