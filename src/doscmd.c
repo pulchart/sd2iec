@@ -2767,6 +2767,24 @@ static void parse_set_header(uint8_t *in) {
 /* ------------ */
 /*  E commands  */
 /* ------------ */
+/* Find the first file matching the name in "in", an empty name is an error.   */
+/* Returns 0 and clears the error if there is one, otherwise the error is set. */
+static uint8_t find_file(uint8_t *in, path_t *path, uint8_t **name, cbmdirent_t *dent) {
+  if (parse_path(in, path, name, 0))
+    return 1;
+
+  if (ustrlen(*name) == 0) {
+    set_error(ERROR_SYNTAX_NONAME);
+    return 1;
+  }
+
+  if (first_match(path, *name, FLAG_HIDDEN, dent))
+    return 1;
+
+  set_error(ERROR_OK);
+  return 0;
+}
+
 static void parse_changetype(void);
 static void parse_convert(void);
 
@@ -2780,17 +2798,8 @@ static void parse_einfo(void) {
   cbmdirent_t dent;
   buffer_t   *buf;
 
-  if (parse_path(command_buffer+2, &path, &name, 0))
+  if (find_file(command_buffer+2, &path, &name, &dent))
     return;
-
-  if (ustrlen(name) == 0) {
-    set_error(ERROR_SYNTAX_NONAME);
-    return;
-  }
-
-  if (first_match(&path, name, FLAG_HIDDEN, &dent))
-    return;
-  set_error(ERROR_OK);
 
   buf = alloc_system_buffer();
   if (buf == NULL)
@@ -3592,18 +3601,8 @@ static void parse_changetype(void) {
   newtype |= inner;
 #endif
 
-  if (parse_path(command_buffer+2, &path, &name, 0))
+  if (find_file(command_buffer+2, &path, &name, &dent))
     return;
-
-  if (ustrlen(name) == 0) {
-    set_error(ERROR_SYNTAX_NONAME);
-    return;
-  }
-
-  if (first_match(&path, name, FLAG_HIDDEN, &dent))
-    return;
-
-  set_error(ERROR_OK);
   change_type(&path, &dent, newtype);
 }
 
@@ -3647,18 +3646,8 @@ static void parse_convert(void) {
 #endif
   if (srcname == NULL) {
     /* Convert away: look up the file itself */
-    if (parse_path(command_buffer+2, &path, &name, 0))
+    if (find_file(command_buffer+2, &path, &name, &dent))
       return;
-
-    if (ustrlen(name) == 0) {
-      set_error(ERROR_SYNTAX_NONAME);
-      return;
-    }
-
-    if (first_match(&path, name, FLAG_HIDDEN, &dent))
-      return;
-
-    set_error(ERROR_OK);
 #ifdef CONFIG_CVT
     if (geosconv) {
       change_type(&path, &dent, geosconv);
