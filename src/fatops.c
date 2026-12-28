@@ -3301,6 +3301,7 @@ static uint8_t fat_find_tempname(path_t *path, uint8_t *name) {
 }
 
 static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
+  partition_t *part = &partition[path->part];
   uint8_t tempname[CBM_NAME_LENGTH+1];
   uint8_t needs_copy;
   uint8_t *target;
@@ -3368,7 +3369,7 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     if ((dent->typeflags & TYPE_MASK) == TYPE_REL)
       headersize--;
 
-    partition[path->part].fatfs->cdir = path->dir.fat;
+    part->fatfs->cdir = path->dir.fat;
     if (x00ext) {
       /* the new name goes into the header */
       if (!rename_name_fits(newname))
@@ -3388,14 +3389,14 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
 
     p00cache_invalidate();
     set_dirty_led(1);
-    res = f_open(partition[path->part].fatfs, &partition[path->part].imagehandle,
+    res = f_open(part->fatfs, &part->imagehandle,
                  dent->pvt.fat.realname, FA_READ | FA_OPEN_EXISTING);
     if (res != FR_OK) goto copy_error;
 
-    res = f_open(partition[path->part].fatfs, &destination,
+    res = f_open(part->fatfs, &destination,
                  ops_scratch, FA_WRITE | FA_CREATE_NEW);
     if (res != FR_OK) {
-      f_close(&partition[path->part].imagehandle);
+      f_close(&part->imagehandle);
       goto copy_error;
     }
 
@@ -3407,14 +3408,14 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       res = f_write(&destination, copy_buffer, headersize, &write_count);
       if (res == FR_OK && write_count != headersize) res = FR_RW_ERROR;
     } else {
-      if (f_size(&partition[path->part].imagehandle) < P00_HEADER_SIZE)
+      if (f_size(&part->imagehandle) < P00_HEADER_SIZE)
         res = FR_RW_ERROR;
       else
-        res = f_lseek(&partition[path->part].imagehandle, headersize);
+        res = f_lseek(&part->imagehandle, headersize);
     }
 
     while (res == FR_OK) {
-      res = f_read(&partition[path->part].imagehandle, copy_buffer,
+      res = f_read(&part->imagehandle, copy_buffer,
                    sizeof(copy_buffer), &read_count);
       if (res != FR_OK || read_count == 0) break;
       res = f_write(&destination, copy_buffer, read_count, &write_count);
@@ -3426,16 +3427,21 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       if (res == FR_OK) res = close_res;
     }
     {
-      FRESULT close_res = f_close(&partition[path->part].imagehandle);
+      FRESULT close_res = f_close(&part->imagehandle);
       if (res == FR_OK) res = close_res;
     }
     if (res != FR_OK) {
-      f_unlink(partition[path->part].fatfs, ops_scratch);
+      f_unlink(part->fatfs, ops_scratch);
       goto copy_error;
     }
 
-    res = f_unlink(partition[path->part].fatfs, dent->pvt.fat.realname);
+    /* A locked file can't be deleted, the new file gets its attributes */
+    f_chmod(part->fatfs, dent->pvt.fat.realname, 0, AM_RDO);
+    res = f_unlink(part->fatfs, dent->pvt.fat.realname);
     if (res != FR_OK) goto copy_error;
+    f_chmod(part->fatfs, ops_scratch,
+            (dent->typeflags & FLAG_RO ? AM_RDO : 0) | (dent->typeflags & FLAG_HIDDEN ? AM_HID : 0),
+            AM_RDO | AM_HID);
     update_leds();
     set_error(ERROR_OK);
     goto copy_done;
