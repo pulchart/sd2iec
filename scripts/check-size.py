@@ -110,6 +110,14 @@ def main():
                                        width[2], r[2], width[3], r[3]))
     for v in violations:
         print("FAIL " + v)
+
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write("### Builds\n\n")
+            f.writelines("**FAIL** %s\n\n" % v for v in violations)
+            f.write("| %s |\n|---|---:|---:|---:|\n" % " | ".join(header))
+            f.writelines("| %s |\n" % " | ".join(r) for r in table[1:])
     return 1 if violations else 0
 
 
