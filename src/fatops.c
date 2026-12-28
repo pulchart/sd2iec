@@ -2498,6 +2498,9 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     if (res != FR_OK)
       parse_error(res, 0);
   } else {
+    uint8_t *oldname = dent->pvt.fat.realname;
+    uint8_t *target  = ops_scratch;
+
     /* A directory is no file with a type extension */
     if ((dent->typeflags & TYPE_MASK) == TYPE_DIR)
       exttype = EXT_UNKNOWN;
@@ -2516,8 +2519,6 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
         fat_convert(path, dent, newname);
         return;
       }
-
-      res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
 #ifdef CONFIG_XE5
     } else if (file_extension_mode == 5) {
       /* Encoded name without type extension */
@@ -2530,14 +2531,9 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
         set_error_ts(ERROR_SYNTAX_JOKER,0,0);
         return;
       }
-
-      res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
 #endif
-    } else if (ec_dirname(dent, newname)) {
-      /* EC on a directory: the xe5 form of the name */
-      res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
-    } else {
-      /* Normal rename */
+    } else if (!ec_dirname(dent, newname)) {
+      /* Normal rename, not a directory that ec_dirname has named */
       pet2asc(newname);
       newlen = ustrlen(newname);
       if (newname[newlen-1] == '.' || newname[newlen-1] == ' ') {
@@ -2545,14 +2541,14 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
         return;
       }
 
-      if (dent->pvt.fat.realname[0]) {
-        res = f_rename(part->fatfs, dent->pvt.fat.realname, newname);
-      } else {
+      if (!oldname[0]) {
         pet2asc(dent->name);
-        res = f_rename(part->fatfs, dent->name, newname);
+        oldname = dent->name;
       }
+      target = newname;
     }
 
+    res = f_rename(part->fatfs, oldname, target);
     if (res != FR_OK)
       parse_error(res, 0);
   }
