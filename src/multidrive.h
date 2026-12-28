@@ -332,7 +332,7 @@ uint8_t md_container_ext(uint8_t *name);
 #define md_ctr_enterable(name) (md_container_ext(name) != 0)
 
 /* CD into a container file (fat_chdir), out of one of its partitions */
-/* to the list of partitions (image_chdir, d64_chdir)                  */
+/* to the list of partitions (image_chdir)                             */
 uint8_t md_ctr_enter(path_t *path, cbmdirent_t *dent);
 uint8_t md_ctr_leave(uint8_t part);
 #else
