@@ -1652,6 +1652,21 @@ static void handle_memexec(void) {
   run_loader(address);
 }
 
+/* Answer M-R of an address that programs use for the drive detection */
+static void read_drive_magic(uint16_t address, uint8_t drive_type) {
+  const magic_value_t *p = drive_magics;
+  uint16_t check;
+
+  while ( (check = pgm_read_word(&p->address)) ) {
+    if (check == address && (pgm_read_word(&p->drives) & drive_type) != 0) {
+      error_buffer[0] = pgm_read_byte(p->val);
+      error_buffer[1] = pgm_read_byte(p->val + 1);
+      break;
+    }
+    p++;
+  }
+}
+
 #ifdef CONFIG_MD_IDENT
 /* ------------------------------------------------------------------ */
 /*  Drive identity (CONFIG_MD_IDENT)                                  */
@@ -1979,9 +1994,8 @@ static uint8_t rom_read(uint8_t key, uint16_t address, uint8_t bytes) {
 
 /* --- M-R --- */
 static void handle_memread(void) {
-  uint16_t address, check;
+  uint16_t address;
   uint8_t  bytes, i, id, key, drive_type, magic_type;
-  magic_value_t *p;
 
   if (command_length < 5)
     return;
@@ -2047,15 +2061,7 @@ static void handle_memread(void) {
       default:       drive_type = 0; break;
       }
 
-      p = (magic_value_t*) drive_magics;
-      while ( (check = pgm_read_word(&p->address)) ) {
-        if (check == address && (pgm_read_word(&p->drives) & drive_type) != 0) {
-          error_buffer[0] = pgm_read_byte(p->val);
-          error_buffer[1] = pgm_read_byte(p->val + 1);
-          break;
-        }
-        p++;
-      }
+      read_drive_magic(address, drive_type);
     }
 
     /* The fixed identity bytes of every key but VFAT, ahead of the */
@@ -2099,9 +2105,8 @@ static void handle_memread(void) {
 /* --- M-R --- */
 static void handle_memread(void) {
   FRESULT res;
-  uint16_t address, check;
+  uint16_t address;
   uint8_t drive_type, bytes;
-  magic_value_t *p;
 
   if (command_length < 5)
     return;
@@ -2181,15 +2186,7 @@ static void handle_memread(void) {
       error_buffer[1] = custom_magic.val[1];
     } else {
       /* Check some special addresses used for drive detection. */
-      p = (magic_value_t*) drive_magics;
-      while ( (check = pgm_read_word(&p->address)) ) {
-        if (check == address && (pgm_read_word(&p->drives) & drive_type) != 0) {
-          error_buffer[0] = pgm_read_byte(p->val);
-          error_buffer[1] = pgm_read_byte(p->val + 1);
-          break;
-        }
-        p++;
-      }
+      read_drive_magic(address, drive_type);
     }
 
     /* This might not work for all scenarios, but for now better be strict */
