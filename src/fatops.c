@@ -1925,6 +1925,26 @@ static uint8_t scratch_name_taken(path_t *path, uint8_t *old, uint8_t *x00ext) {
   return 1;
 }
 
+/**
+ * fat_name_taken - check if a new file would hit a file other than the old one
+ * @path: path of the files
+ * @old : the file that will be replaced
+ * @name: name of the new file
+ * @type: type of the new file
+ *
+ * FOO and FOO.PRG have the same name for the C64 in some extension modes.
+ * Returns 1 and sets an error if the new file can't be created after @old
+ * is deleted.
+ */
+uint8_t fat_name_taken(path_t *path, cbmdirent_t *old, uint8_t *name, uint8_t type) {
+  ustrcpy(ops_scratch, name);
+  if (build_name(ops_scratch, type, BN_CREATE) != NULL)
+    return 0;     /* x00 files count up to a free name */
+
+  partition[path->part].fatfs->cdir = path->dir.fat;
+  return scratch_name_taken(path, old->pvt.fat.realname, NULL);
+}
+
 #ifdef CONFIG_LCD_DISPLAY
 /* Show the long file name of a mounted image, the 8.3 name if there is none */
 static void fat_show_image(path_t *path, cbmdirent_t *dent) {
