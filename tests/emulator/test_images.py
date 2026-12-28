@@ -3,7 +3,7 @@
 import random
 
 from boards import needs
-from images import D64, D71, D81, DNP, FORMATS
+from images import D64, D71, D80, D81, D82, DNP, FORMATS
 from sd2iec import TestCase, each
 
 DATA = b"\x01\x08" + random.Random(1).randbytes(9000)
@@ -39,6 +39,19 @@ class Formats(TestCase):
         self.assertStatus(self.dev.command(8, "S:ONE"), 1)
         self.assertEqual(list(self.image(kind).files()), ["TWO"])
         self.assertEqual(self.dev.load(8, "TWO"), SHORT)
+
+    @each((D80, [(38, 3), (39, 1)], [1, 51, 78]),
+          (D82, [(38, 3), (38, 6), (38, 9), (39, 1)], [1, 51, 101, 151, 155]))
+    def test_bam_chain(self, kind, links, tracks):
+        """N writes the links and track ranges of the BAM sectors of a {}."""
+        self.enter(kind)
+        image = self.image(kind)
+        self.assertEqual(image.sector(39, 0)[:4], bytes([38, 0, 0x43, 0]))
+        here = 38, 0
+        for link, first, last in zip(links, tracks, tracks[1:]):
+            self.assertEqual(image.sector(*here)[:6], bytes([*link, 0x43, 0, first, last]))
+            here = link
+        self.assertEqual(image.sector(39, 1)[:2], bytes([0, 0xff]))
 
     @each(*FORMATS)
     def test_full(self, kind):
