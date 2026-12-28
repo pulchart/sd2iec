@@ -1428,62 +1428,64 @@ static uint8_t errorcache_commit(void) {
 /* ------------------------------------------------------------------------- */
 
 uint8_t d64_mount(path_t *path, uint8_t *name) {
+  const struct param_s *param;
   uint8_t imagetype;
+  uint16_t extra = 0;
   uint8_t part = path->part;
   uint32_t fsize = image_size(part);
 
   switch (fsize) {
   case D71_SIZE:
     imagetype = D64_TYPE_D71;
-    memcpy_P(&partition[part].d64data, &d71param, sizeof(struct param_s));
+    param = &d71param;
     break;
 
   case D71_SIZE + D71_SIZE/256:
     imagetype = D64_TYPE_D71 | D64_HAS_ERRORINFO;
-    memcpy_P(&partition[part].d64data, &d71param, sizeof(struct param_s));
+    param = &d71param;
     break;
 
   case D81_SIZE:
     imagetype = D64_TYPE_D81;
-    memcpy_P(&partition[part].d64data, &d81param, sizeof(struct param_s));
+    param = &d81param;
     break;
 
   case D81_SIZE + D81_SIZE/256:
     imagetype = D64_TYPE_D81 | D64_HAS_ERRORINFO;
-    memcpy_P(&partition[part].d64data, &d81param, sizeof(struct param_s));
+    param = &d81param;
     break;
 
 #ifdef CONFIG_D80D82
   case 533248:
     imagetype = D64_TYPE_D80;
-    memcpy_P(&partition[part].d64data, &d80param, sizeof(struct param_s));
+    param = &d80param;
     break;
 
   case 535331:
     imagetype = D64_TYPE_D80 | D64_HAS_ERRORINFO;
-    memcpy_P(&partition[part].d64data, &d80param, sizeof(struct param_s));
+    param = &d80param;
     break;
 
   case 1066496:
     imagetype = D64_TYPE_D82;
-    memcpy_P(&partition[part].d64data, &d82param, sizeof(struct param_s));
+    param = &d82param;
     break;
 
   case 1070662:
     imagetype = D64_TYPE_D82 | D64_HAS_ERRORINFO;
-    memcpy_P(&partition[part].d64data, &d82param, sizeof(struct param_s));
+    param = &d82param;
     break;
 #endif
 
 #ifdef CONFIG_D67
   case D67_SIZE:
     imagetype = D64_TYPE_D67;
-    memcpy_P(&partition[part].d64data, &d67param, sizeof(struct param_s));
+    param = &d67param;
     break;
 
   case D67_SIZE + 690:
     imagetype = D64_TYPE_D67 | D64_HAS_ERRORINFO;
-    memcpy_P(&partition[part].d64data, &d67param, sizeof(struct param_s));
+    param = &d67param;
     break;
 #endif
 
@@ -1494,7 +1496,7 @@ uint8_t d64_mount(path_t *path, uint8_t *name) {
       uint8_t *ptr = fsize != 196608 ? NULL : ustrrchr(name, '.');
 
       if (ptr == NULL || ptr[2] != 'N') {
-        uint16_t extra = fsize - D41_SIZE_MIN;
+        extra = fsize - D41_SIZE_MIN;
 
         /*
          * check if the total image size could be valid for either
@@ -1516,9 +1518,7 @@ uint8_t d64_mount(path_t *path, uint8_t *name) {
         }
 
         if (imagetype != 0) { /* found a valid D41 image */
-          memcpy_P(&partition[part].d64data, &d41param, sizeof(struct param_s));
-          partition[part].d64data.last_track += extra / 17;
-          partition[part].d64data.error_offset += 256 * extra;
+          param = &d41param;
           break;
         }
       }
@@ -1531,10 +1531,18 @@ uint8_t d64_mount(path_t *path, uint8_t *name) {
     }
 
     imagetype = D64_TYPE_DNP;
-    memcpy_P(&partition[part].d64data, &dnpparam, sizeof(struct param_s));
+    param = &dnpparam;
+  }
+
+  memcpy_P(&partition[part].d64data, param, sizeof(struct param_s));
+  if (imagetype == D64_TYPE_DNP) {
     partition[part].d64data.last_track = fsize / (256*256L);
     partition[part].d64data.last_bam_track = partition[part].d64data.last_track;
     partition[part].d64data.error_offset = fsize;
+  } else {
+    /* only a D41 has extra sectors */
+    partition[part].d64data.last_track += extra / 17;
+    partition[part].d64data.error_offset += 256 * extra;
   }
 
   /* allocate the first BAM buffer if required */
