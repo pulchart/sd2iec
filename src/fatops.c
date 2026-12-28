@@ -1989,9 +1989,10 @@ static void fat_show_image(path_t *path, cbmdirent_t *dent) {
  * 1 otherwise.
  */
 uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
+  partition_t *part = &partition[path->part];
   FRESULT res;
 
-  partition[path->part].fatfs->cdir = path->dir.fat;
+  part->fatfs->cdir = path->dir.fat;
 
   /* A NULL dirent (left arrow) moves one directory up */
   if (dent == NULL) {
@@ -2002,7 +2003,7 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
     if (path->dir.fat == md_root_cluster(path->part))
       return 0;
 
-    res = l_parent(partition[path->part].fatfs, path->dir.fat, &parent);
+    res = l_parent(part->fatfs, path->dir.fat, &parent);
     if (res != FR_OK) {
       parse_error(res,1);
       return 1;
@@ -2027,14 +2028,14 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
       /* D64/M2I mount request */
       free_multiple_buffers(FMB_DEV_USER_CLEAN);
       /* Open image file */
-      res = f_open(partition[path->part].fatfs,
-                   &partition[path->part].imagehandle,
+      res = f_open(part->fatfs,
+                   &part->imagehandle,
                    dent->pvt.fat.realname, FA_OPEN_EXISTING|FA_READ|FA_WRITE);
 
       /* Try to open read-only if medium or file is read-only */
       if (res == FR_DENIED || res == FR_WRITE_PROTECTED)
-        res = f_open(partition[path->part].fatfs,
-                     &partition[path->part].imagehandle,
+        res = f_open(part->fatfs,
+                     &part->imagehandle,
                      dent->pvt.fat.realname, FA_OPEN_EXISTING|FA_READ);
 
       if (res != FR_OK) {
@@ -2044,13 +2045,13 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
 
 #ifdef CONFIG_M2I
       if (check_imageext(dent->pvt.fat.realname) == IMG_IS_M2I)
-        partition[path->part].fop = &m2iops;
+        part->fop = &m2iops;
       else
 #endif
         {
           if (d64_mount(path, dent->pvt.fat.realname))
             return 1;
-          partition[path->part].fop = &d64ops;
+          part->fop = &d64ops;
         }
 
       fat_show_image(path, dent);
@@ -2367,6 +2368,7 @@ static uint8_t ec_dirname(cbmdirent_t *dent, uint8_t *newname) {
 #endif
 
 void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
+  partition_t *part = &partition[path->part];
   uint8_t *ext;
   FRESULT res;
   UINT byteswritten;
@@ -2376,11 +2378,10 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   if (fat_in_use(path, dent))
     return;
 
-  partition[path->part].fatfs->cdir = path->dir.fat;
+  part->fatfs->cdir = path->dir.fat;
 
 #ifdef CONFIG_CVT
   if (dent->opstype == OPSTYPE_FAT_CVT) {
-    partition_t *part = &partition[path->part];
     uint8_t fsnames = globalflags2 & CVT_FSNAME;
     FILINFO finfo;
 
@@ -2440,14 +2441,14 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
 
     p00cache_invalidate();
 
-    res = f_open(partition[path->part].fatfs, &partition[path->part].imagehandle,
+    res = f_open(part->fatfs, &part->imagehandle,
                  dent->pvt.fat.realname, FA_WRITE|FA_OPEN_EXISTING);
     if (res != FR_OK) {
       parse_error(res,0);
       return;
     }
 
-    res = f_lseek(&partition[path->part].imagehandle, P00_CBMNAME_OFFSET);
+    res = f_lseek(&part->imagehandle, P00_CBMNAME_OFFSET);
     if (res != FR_OK) {
       parse_error(res,0);
       return;
@@ -2457,13 +2458,13 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     memset(dent->name, 0, CBM_NAME_LENGTH);
     ustrcpy(dent->name, newname);
 
-    res = f_write(&partition[path->part].imagehandle, dent->name, CBM_NAME_LENGTH, &byteswritten);
+    res = f_write(&part->imagehandle, dent->name, CBM_NAME_LENGTH, &byteswritten);
     if (res != FR_OK || byteswritten != CBM_NAME_LENGTH) {
       parse_error(res,0);
       return;
     }
 
-    res = f_close(&partition[path->part].imagehandle);
+    res = f_close(&part->imagehandle);
     if (res != FR_OK) {
       parse_error(res,0);
       return;
@@ -2476,7 +2477,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       return;
 
     finfo.lfn = NULL;
-    res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
+    res = f_stat(part->fatfs, ops_scratch, &finfo);
     while (res == FR_OK) {
       /* The name found is this file, it is named correctly already */
       if (!ustrcmp(finfo.fname, dent->pvt.fat.realname))
@@ -2486,14 +2487,14 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       if (next_x00ext(x00ext))
         break;
 
-      res = f_stat(partition[path->part].fatfs, ops_scratch, &finfo);
+      res = f_stat(part->fatfs, ops_scratch, &finfo);
     }
 
     /* No free extension left, the file keeps its name */
     if (res == FR_OK)
       return;
 
-    res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+    res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
     if (res != FR_OK)
       parse_error(res, 0);
   } else {
@@ -2516,7 +2517,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
         return;
       }
 
-      res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+      res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
 #ifdef CONFIG_XE5
     } else if (file_extension_mode == 5) {
       /* Encoded name without type extension */
@@ -2530,11 +2531,11 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
         return;
       }
 
-      res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+      res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
 #endif
     } else if (ec_dirname(dent, newname)) {
       /* EC on a directory: the xe5 form of the name */
-      res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, ops_scratch);
+      res = f_rename(part->fatfs, dent->pvt.fat.realname, ops_scratch);
     } else {
       /* Normal rename */
       pet2asc(newname);
@@ -2545,10 +2546,10 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
       }
 
       if (dent->pvt.fat.realname[0]) {
-        res = f_rename(partition[path->part].fatfs, dent->pvt.fat.realname, newname);
+        res = f_rename(part->fatfs, dent->pvt.fat.realname, newname);
       } else {
         pet2asc(dent->name);
-        res = f_rename(partition[path->part].fatfs, dent->name, newname);
+        res = f_rename(part->fatfs, dent->name, newname);
       }
     }
 
@@ -2973,6 +2974,7 @@ static uint8_t check_free(uint8_t part, uint32_t need) {
 
 /* Create a D41, D71, D81, D80, D82 or DNP image */
 void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
+  partition_t *part = &partition[path->part];
   FRESULT  res;
   uint8_t  imagetype;
   uint8_t  *ext;
@@ -3023,7 +3025,7 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
     }
   }
 
-  partition[path->part].fatfs->cdir = path->dir.fat;
+  part->fatfs->cdir = path->dir.fat;
   /* ops_scratch contains the filename for the image */
 #ifdef CONFIG_XE5
   if (file_extension_mode == 5) {
@@ -3047,8 +3049,8 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
 #endif
     pet2asc(ops_scratch);
 
-  res = f_open(partition[path->part].fatfs,
-               &partition[path->part].imagehandle,
+  res = f_open(part->fatfs,
+               &part->imagehandle,
                ops_scratch, FA_OPEN_EXISTING|FA_READ|FA_WRITE);
   if (res == FR_NO_FILE) { // image file doesn't exists, create it
     /* Creating a new image requires a valid id */
@@ -3103,17 +3105,17 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
       return;
     }
 
-    res = f_open(partition[path->part].fatfs,
-                 &partition[path->part].imagehandle,
+    res = f_open(part->fatfs,
+                 &part->imagehandle,
                  ops_scratch, FA_CREATE_NEW|FA_READ|FA_WRITE);
     created = 1;
 
     if (res == FR_OK)
-      res = f_lseek(&partition[path->part].imagehandle, fsize);
+      res = f_lseek(&part->imagehandle, fsize);
   } else if (res == FR_OK) { // image file exists
     /* Don't overwrite the image if the extension was auto-appended, a DNP is never formatted here */
     if (ext == NULL || imagetype == IMG_IS_DNP) {
-      f_close(&partition[path->part].imagehandle);
+      f_close(&part->imagehandle);
       set_error(ERROR_FILE_EXISTS);
       return;
     }
@@ -3126,19 +3128,19 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
 
   /* A new DNP is an empty file, N: formats it after it is mounted */
   if (imagetype == IMG_IS_DNP) {
-    f_close(&partition[path->part].imagehandle);
+    f_close(&part->imagehandle);
     return;
   }
 
   if (d64_mount(path, name)) {
-    f_close(&partition[path->part].imagehandle);
+    f_close(&part->imagehandle);
     return;
   }
 
-  partition[path->part].fop = &d64ops;
+  part->fop = &d64ops;
   /* The header of a new image holds undefined data, never treat it as locked */
   if (created)
-    partition[path->part].imagetype &= ~D64_IS_READONLY;
+    part->imagetype &= ~D64_IS_READONLY;
   d64_format_full = created;
   format(path, name, id);
   d64_format_full = 0;
