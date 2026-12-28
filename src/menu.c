@@ -607,16 +607,16 @@ start:
   if (fat_filesystem)
     qsort(ep, entries, sizeof(entry_t*), compare);
 
-  for (uint16_t i = 0; i < entries; i++) {
-    printf("%3u: ", i);
-    if (ep[i]->flags & E_DIR)
+  for (uint16_t n = 0; n < entries; n++) {
+    printf("%3u: ", n);
+    if (ep[n]->flags & E_DIR)
       uart_puts_P(PSTR(" DIR "));
-    else if (ep[i]->flags & E_IMAGE)
+    else if (ep[n]->flags & E_IMAGE)
       uart_puts_P(PSTR(" IMG "));
     else
-      printf("%4u ", ep[i]->filesize);
+      printf("%4u ", ep[n]->filesize);
     uint8_t filename[16 + 1];
-    ustrncpy(filename, ep[i]->filename, 16);
+    ustrncpy(filename, ep[n]->filename, 16);
     filename[16] = '\0';
     pet2asc(filename);
     printf("%s\r\n", filename);

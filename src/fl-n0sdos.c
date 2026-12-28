@@ -141,9 +141,9 @@ bool load_n0sdos_fileread(UNUSED_PARAMETER) {
     n0sdos_send_byte(0x00);
 
     while (1) {
-      uint8_t *ptr = buf->data + buf->position;
+      ptr = buf->data + buf->position;
 
-      for (uint8_t i = 0; i < 254; i++) {
+      for (i = 0; i < 254; i++) {
         /* abort on CLOCK high */
         if (IEC_CLOCK || !IEC_ATN)
           goto leave;
