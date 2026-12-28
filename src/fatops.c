@@ -3454,10 +3454,9 @@ copy_done:
     uint8_t *p = error_buffer;
 
     set_error(ERROR_OK);
-    *p++ = '8';
-    *p++ = '0';
-    *p++ = ',';
-    ustrcpy(p, tempname);
+    /* only the number, fat_rename may have changed the letters to ASCII */
+    ustrcpy_P(p, PSTR("80,TMP"));
+    ustrcpy(p + 6, tempname + 3);
     while (*p) p++;
     ustrcpy_P(p, PSTR(",0,0\r"));
     error_buffer[CONFIG_ERROR_BUFFER_SIZE-1] = 0;
