@@ -2497,12 +2497,10 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
     if (res != FR_OK)
       parse_error(res, 0);
   } else {
-#ifdef CONFIG_XE5
     /* A directory is no file with a type extension */
-    if (file_extension_mode == 5 && (dent->typeflags & TYPE_MASK) == TYPE_DIR)
+    if ((dent->typeflags & TYPE_MASK) == TYPE_DIR)
       exttype = EXT_UNKNOWN;
     else
-#endif
       exttype = check_extension(dent->pvt.fat.realname, &ext);
 
     if (exttype == EXT_IS_TYPE) {
@@ -2512,14 +2510,9 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
 
       ustrcpy(ops_scratch, newname);
       build_name(ops_scratch, dent->typeflags & TYPE_MASK, BN_RENAME);
-      if (!*ops_scratch && !ec_dirname(dent, newname)) {
-        /* Not a FAT name: only an x00 file can have it, convert makes one. */
-        /* Not for a directory, convert would just come back here.          */
-        if ((dent->typeflags & TYPE_MASK) != TYPE_DIR) {
-          fat_convert(path, dent, newname);
-          return;
-        }
-        set_error_ts(ERROR_SYNTAX_JOKER,0,0);
+      if (!*ops_scratch) {
+        /* Not a FAT name: only an x00 file can have it, convert makes one */
+        fat_convert(path, dent, newname);
         return;
       }
 
