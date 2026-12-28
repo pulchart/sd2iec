@@ -299,8 +299,6 @@ void pet2asc(uint8_t *buf) {
       ch -= 128;
     else if (ch > (96-32) && ch < (123-32))
       ch += 32;
-    else if (ch > (192-128) && ch < (219-128))
-      ch += 128;
     else if (ch == 255)
       ch = '~';
     *buf = ch;
@@ -3451,7 +3449,7 @@ copy_error:
   }
 
 copy_done:
-  if (current_error != 0 && current_error != ERROR_OK)
+  if (current_error != ERROR_OK)
     return;
 
   if (newname == NULL) {
