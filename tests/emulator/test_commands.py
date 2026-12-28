@@ -1,0 +1,333 @@
+"""DOS commands."""
+
+import random
+
+from boards import needs
+from images import D64
+from sd2iec import BusError, TestCase, each
+
+DATA = b"\x01\x08" + random.Random(1).randbytes(3000)
+SHORT = b"\x01\x08short"
+
+
+class Commands(TestCase):
+    """DOS commands."""
+
+    def test_copy_joins_files(self):
+        """C:ALL=ONE,TWO joins two files."""
+        dev = self.start({"ONE": DATA, "TWO": SHORT})
+        self.assertStatus(dev.command(8, "C:ALL=ONE,TWO"), 0)
+        self.assertEqual(self.card.read("ALL"), DATA + SHORT)
+
+    def test_copy_without_a_source(self):
+        """C:ALL=ONE,MISSING gives 62 and creates nothing."""
+        dev = self.start({"ONE": DATA})
+        self.assertStatus(dev.command(8, "C:ALL=ONE,MISSING"), 62)
+        self.assertEqual(self.card.listing(), ["ONE"])
+
+    def test_copy_between_directories(self):
+        """Copy a file into another directory."""
+        dev = self.start({"ONE": DATA, "SUB/TWO": SHORT})
+        self.assertStatus(dev.command(8, "C/SUB/:COPY=ONE"), 0)
+        self.assertEqual(self.card.read("SUB/COPY"), DATA)
+
+    def test_replace(self):
+        """SAVE"@:NAME" replaces a file."""
+        dev = self.start({"ONE": DATA})
+        self.assertStatus(dev.save(8, "@:ONE", SHORT), 0)
+        self.assertEqual(self.card.read("ONE"), SHORT)
+
+    def test_append(self):
+        """Append to a file with ,A."""
+        dev = self.start({"ONE": SHORT})
+        dev.open(8, 2, "ONE,P,A")
+        dev.write(8, 2, b"more")
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(self.card.read("ONE"), SHORT + b"more")
+
+    def test_two_open_files(self):
+        """Read one file while another one is written."""
+        dev = self.start({"ONE": DATA})
+        dev.open(8, 2, "ONE,P,R")
+        dev.open(8, 3, "TWO,P,W")
+        for i in range(0, len(DATA), 100):
+            dev.write(8, 3, dev.read(8, 2, 100))
+        dev.close(8, 3)
+        dev.close(8, 2)
+        self.assertEqual(self.card.read("TWO"), DATA)
+
+    def test_position(self):
+        """P sets the position in a normal file."""
+        dev = self.start({"ONE": DATA})
+        dev.open(8, 2, "ONE,P,R")
+        dev.write(8, 15, b"P\x02" + (1000).to_bytes(4, "little"))
+        self.assertEqual(dev.read(8, 2, 50), DATA[1000:1050])
+        dev.write(8, 15, b"P\x02" + (5).to_bytes(4, "little"))
+        self.assertEqual(dev.read(8, 2, 50), DATA[5:55])
+
+    def test_position_in_d64(self):
+        """P gives 31 for a file in a D64, reading goes on."""
+        dev = self.start({"DISK.D64": self.disk(ONE=DATA)})
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        dev.open(8, 2, "ONE,P,R")
+        self.assertStatus(dev.command(8, b"P\x02" + (1000).to_bytes(4, "little")), 31)
+        self.assertEqual(dev.read(8, 2), DATA)
+
+    @each(0, 200, 253, 511, 2000)
+    def test_modify(self, start):
+        """Overwrite 600 bytes in the middle of a file with ,M, from byte {}."""
+        dev = self.start({"ONE": DATA, "TWO": SHORT})
+        new = bytes(600)
+        dev.open(8, 2, "ONE,P,M")
+        self.assertStatus(dev.command(8, b"P\x02" + start.to_bytes(4, "little")), 0)
+        dev.write(8, 2, new)
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(self.card.read("ONE"), DATA[:start] + new + DATA[start + 600:])
+        self.assertEqual(self.card.read("TWO"), SHORT)
+
+    def test_modify_reads_and_writes(self):
+        """With ,M write, go back and read, then write at another place."""
+        dev = self.start({"ONE": DATA})
+        expected = bytearray(DATA)
+        dev.open(8, 2, "ONE,P,M")
+        for start in 700, 20, 1500:
+            position = b"P\x02" + start.to_bytes(4, "little")
+            expected[start:start + 5] = b"HELLO"
+            self.assertStatus(dev.command(8, position), 0)
+            dev.write(8, 2, "HELLO")
+            self.assertStatus(dev.command(8, position), 0)
+            self.assertEqual(dev.read(8, 2, 300), expected[start:start + 300])
+        dev.close(8, 2)
+        self.assertEqual(self.card.read("ONE"), bytes(expected))
+
+    def test_modify_behind_the_end(self):
+        """P behind the end gives 50, a write with ,M fills the gap with 0."""
+        dev = self.start({"ONE": SHORT})
+        dev.open(8, 2, "ONE,P,M")
+        self.assertStatus(dev.command(8, b"P\x02" + (600).to_bytes(4, "little")), 50)
+        dev.write(8, 2, "END")
+        dev.close(8, 2)
+        self.assertEqual(self.card.read("ONE"), SHORT.ljust(600, b"\0") + b"END")
+
+    @each("card", "D64")
+    def test_lock(self, place):
+        """A file locked with EL cannot be scratched, on a {}."""
+        dev = self.start({"ONE": SHORT} if place == "card" else
+                         {"DISK.D64": self.disk(ONE=SHORT)})
+        if place == "D64":
+            dev.command(8, "CD:DISK.D64")
+        dev.command(8, "EL:ONE")
+        dev.command(8, "S:ONE")
+        self.assertEqual(dev.directory(8)[1], {"ONE": "PRG<"})
+        dev.command(8, "EU:ONE")
+        self.assertStatus(dev.command(8, "S:ONE"), 1)
+        self.assertEqual(dev.directory(8)[1], {})
+
+    @staticmethod
+    def disk(**files):
+        image = D64("DISK")
+        for name, data in files.items():
+            image.add(name, data)
+        return image
+
+    def test_hidden(self):
+        """A:H hides a file, $:*=H shows it."""
+        dev = self.start({"ONE": SHORT, "TWO": SHORT})
+        self.assertStatus(dev.command(8, "A:H=ONE"), 0)
+        self.assertEqual(list(dev.directory(8)[1]), ["TWO"])
+        self.assertEqual(set(dev.directory(8, "$:*=H")[1]), {"ONE", "TWO"})
+        self.assertStatus(dev.command(8, "A:=ONE"), 0)
+        self.assertEqual(set(dev.directory(8)[1]), {"ONE", "TWO"})
+
+    def test_directory_filters(self):
+        """$ with a pattern, a type and only directories."""
+        dev = self.start({"GAME1": SHORT, "GAME2": SHORT, "TOOL": SHORT, "SUB/X": SHORT})
+        dev.save(8, "TEXT,S", b"text")
+        self.assertEqual(set(dev.directory(8, "$:GAME*")[1]), {"GAME1", "GAME2"})
+        self.assertEqual(set(dev.directory(8, "$:GAME?")[1]), {"GAME1", "GAME2"})
+        self.assertEqual(set(dev.directory(8, "$:*=S")[1]), {"TEXT"})
+        self.assertEqual(set(dev.directory(8, "$:*=D")[1]), {"SUB"})
+
+    def test_change_type(self):
+        """ET changes the type of a file."""
+        dev = self.start({"ONE.PRG": SHORT, "DISK.D64": self.disk(TWO=SHORT)})
+        dev.command(8, "XE3")
+        self.assertStatus(dev.command(8, "ET:ONE,S"), 0)
+        self.assertEqual(dev.directory(8, "$:ONE")[1], {"ONE": "SEQ"})
+        dev.command(8, "CD:DISK.D64")
+        self.assertStatus(dev.command(8, "ET:TWO,U"), 0)
+        self.assertEqual(dev.directory(8)[1], {"TWO": "USR"})
+
+    def test_change_type_wrong_letter(self):
+        """ET with an unknown type gives 30."""
+        dev = self.start({"ONE.PRG": SHORT})
+        self.assertStatus(dev.command(8, "ET:ONE,Q"), 30)
+
+    def test_what_a_file_is(self):
+        """E? tells how a file is stored."""
+        x00 = b"C64File\0" + b"ONE".ljust(18, b"\0") + SHORT
+        dev = self.start({"ONE.P00": x00, "TWO.PRG": SHORT, "SUB/X": SHORT,
+                          "DISK.D64": self.disk(ONE=SHORT)})
+        for name, kind in ("ONE", "X00"), ("TWO.PRG", "PRG"), ("SUB", "DIR"):
+            self.assertRegex(dev.command(8, "E?:" + name), "^81,%s:" % kind)
+        dev.command(8, "CD:DISK.D64")
+        self.assertEqual(dev.command(8, "E?:ONE"), "81,CBM,0,0")
+
+    def test_disk_name(self):
+        """D:NEW,ID renames a disk."""
+        dev = self.start({"DISK.D64": self.disk(ONE=SHORT)})
+        dev.command(8, "CD:DISK.D64")
+        self.assertStatus(dev.command(8, "D:NEW,XY"), 0)
+        self.assertEqual(dev.directory(8), ("NEW", {"ONE": "PRG"}))
+        image = self.card.image("DISK.D64")
+        self.assertEqual(bytes(image.sector(18, 0)[0xa2:0xa4]), b"XY")
+
+    def test_paths(self):
+        """Enter directories by a path, from the root and with a wildcard."""
+        dev = self.start({"ONE/TWO/FILE": SHORT, "THREE/X": SHORT})
+        for path in "CD:ONE", "CD:TWO":
+            self.assertStatus(dev.command(8, path), 0)
+        self.assertEqual(dev.load(8, "FILE"), SHORT)
+        self.assertStatus(dev.command(8, "CD//THREE"), 0)
+        self.assertEqual(list(dev.directory(8)[1]), ["X"])
+        self.assertStatus(dev.command(8, "CD//ONE/TWO"), 0)
+        self.assertEqual(list(dev.directory(8)[1]), ["FILE"])
+        self.assertStatus(dev.command(8, "CD//TH*"), 0)
+        self.assertEqual(list(dev.directory(8)[1]), ["X"])
+        self.assertStatus(dev.command(8, "MD//ONE/:NEW"), 0)
+        self.assertIn("ONE/NEW", self.card.listing())
+
+    def test_change_address(self):
+        """U0> gives the device another address."""
+        dev = self.start({"ONE": SHORT})
+        dev.write(8, 15, b"U0>\x0a")
+        self.assertEqual(dev.load(10, "ONE"), SHORT)
+        with self.assertRaisesRegex(BusError, "not present"):
+            dev.status(8)
+
+    def test_errors(self):
+        """Wrong commands give the documented error."""
+        dev = self.start({"ONE": SHORT, "TWO": SHORT})
+        for command, error in {"Q": 30, "R:TWO=ONE": 63, "R:NEW=MISSING": 62,
+                               "N:A*,ID": 30, "S:MISSING": 1, "R:A*=ONE": 30, "MD:A*": 33}.items():
+            with self.subTest(command):
+                self.assertStatus(dev.command(8, command), error)
+        self.assertEqual(set(self.card.listing()), {"ONE", "TWO"})
+
+    def test_reset(self):
+        """UI gives the start message, UJ closes files and keeps the directory."""
+        dev = self.start({"SUB/ONE": SHORT})
+        dev.command(8, "CD:SUB")
+        self.assertRegex(dev.command(8, "UI"), "^73,SD2IEC ")
+        dev.open(8, 2, "ONE,P,R")
+        dev.command(8, "UJ")
+        self.assertEqual(dev.load(8, "ONE"), SHORT)
+
+    def test_images_as_directories(self):
+        """XI1 lists disk images as directories."""
+        dev = self.start({"DISK.D64": D64()})
+        self.assertEqual(dev.directory(8)[1], {"DISK.D64": "PRG"})
+        self.assertStatus(dev.command(8, "XI1"), 0)
+        self.assertEqual(dev.directory(8)[1], {"DISK.D64": "DIR"})
+
+    def test_eeprom_files(self):
+        """A file in the EEPROM survives a power off."""
+        dev = self.start({})
+        self.assertStatus(dev.save(8, "!:SMALL", SHORT), 0)
+        dev = self.start()
+        self.assertEqual(dev.load(8, "!:SMALL"), SHORT)
+        self.assertEqual(self.card.listing(), [])
+
+    def test_change_eeprom_files(self):
+        """Rename and scratch files in the EEPROM."""
+        dev = self.start({})
+        for name in "ONE", "TWO", "THREE":
+            self.assertStatus(dev.save(8, "!:" + name, SHORT + name.encode()), 0)
+        self.assertStatus(dev.save(8, "!:TWO", SHORT), 63)
+        self.assertStatus(dev.command(8, "R!:NEW=!:TWO"), 0)
+        self.assertStatus(dev.command(8, "R!:NEW=!:ONE"), 63)
+        self.assertStatus(dev.command(8, "S!:ONE"), 1)
+        self.assertStatus(dev.save(8, "!:FOUR", DATA[:1000]), 0)
+        dev = self.start()
+        self.assertEqual(set(dev.directory(8, "$!")[1]), {"NEW", "THREE", "FOUR"})
+        self.assertEqual(dev.load(8, "!:NEW"), SHORT + b"TWO")
+        self.assertEqual(dev.load(8, "!:THREE"), SHORT + b"THREE")
+        self.assertEqual(dev.load(8, "!:FOUR"), DATA[:1000])
+
+    def test_format_the_eeprom(self):
+        """N!: deletes the files in the EEPROM and keeps the settings and the card."""
+        dev = self.start({"ONE": SHORT})
+        dev.command(8, "XE4")
+        self.assertStatus(dev.command(8, "XW"), 3)
+        self.assertStatus(dev.save(8, "!:SMALL", SHORT), 0)
+        self.assertStatus(dev.command(8, "N!:X,01"), 0)
+        dev = self.start()
+        self.assertEqual(dev.directory(8, "$!")[1], {})
+        self.assertIn("E04", dev.command(8, "X"))
+        self.assertEqual(dev.load(8, "ONE"), SHORT)
+
+    def test_full_eeprom(self):
+        """A full EEPROM gives 72, the files in it stay intact."""
+        dev = self.start({})
+        self.assertStatus(dev.save(8, "!:KEEP", DATA[:1000]), 0)
+        self.assertStatus(dev.save(8, "!:BIG", DATA + DATA), 72)
+        dev = self.start()
+        self.assertEqual(dev.load(8, "!:KEEP"), DATA[:1000])
+
+    def test_partitions(self):
+        """$=P lists the partitions, with a name and a type."""
+        dev = self.start({})
+        self.assertEqual(dev.directory(8, "$=P")[1].get("SYSTEM"), "SYS")
+        self.assertEqual(set(dev.directory(8, "$=P:SYS*")[1]), {"SYSTEM"})
+        self.assertNotIn("SYSTEM", dev.directory(8, "$=P:*=N")[1])
+        self.assertEqual(set(dev.directory(8, "$=P:*=N")[1].values()), {"NAT"})
+        self.assertEqual(dev.directory(8, "$=P:*=8")[1], {})
+
+    def test_dates(self):
+        """$=T lists only the files after or before a date, or between two."""
+        dev = self.start({})
+        for name, year in ("OLD", 2001), ("MIDDLE", 2011), ("NEW", 2021):
+            self.card.write(name, SHORT, date=(year, 6, 15))
+        dev = self.start()
+        for dates, names in {">01/01/11": {"MIDDLE", "NEW"}, "<01/01/11": {"OLD"},
+                             ">06/16/11": {"NEW"}, "<06/15/11 01:00 PM": {"OLD", "MIDDLE"},
+                             "<06/15/11 11:00 AM": {"OLD"},
+                             ">01/01/11,<01/01/12": {"MIDDLE"},
+                             "P,>01/01/11,<01/01/12,L": {"MIDDLE"},
+                             "S,>01/01/11": set()}.items():
+            with self.subTest(dates):
+                self.assertEqual(set(dev.directory(8, "$=T:*=" + dates)[1]), names)
+        for options in "L", "P,L":
+            self.assertRegex(dev.directory(8, "$=T:*=" + options)[1]["MIDDLE"],
+                             r"06/15/11 +12\.00 PM")
+
+    def test_directory_on_a_channel(self):
+        """OPEN 2,8,2,"$,S,R" reads the directory like a file."""
+        dev = self.start({"ONE": SHORT})
+        data = []
+        for name in "$", "$,S,R", "$0,P,R":
+            dev.open(8, 2, name)
+            data.append(dev.read(8, 2))
+            dev.close(8, 2)
+        self.assertIn(b"ONE\xa0", data[0])
+        self.assertEqual(data[1:], [data[0]] * 2)
+
+    def test_time_without_a_clock(self):
+        """T-R gives 30 without a clock."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "T-RA"), 30)
+
+    @needs("LCD_DISPLAY")
+    def test_display(self):
+        """The display shows the directory, an error and own text."""
+        dev = self.start({"SUB/ONE": SHORT})
+        dev.command(8, "CD:SUB")
+        self.assertIn("SUB", dev.lcd()[1])
+        dev.open(8, 0, "MISSING")
+        dev.run(300)
+        self.assertIn("62,FILE NOT FO", dev.lcd()[2])
+        dev.close(8, 0)
+        dev.command(8, "XT1HELLO")
+        self.assertIn("HELLO", dev.lcd()[1])
