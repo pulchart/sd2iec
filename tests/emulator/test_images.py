@@ -336,6 +336,16 @@ class Images(TestCase):
         self.assertStatus(dev.command(8, "CD_"), 0)
         self.assertEqual(set(dev.directory(8)[1]), {name, "B.D64"})
 
+    def test_date_without_clock(self):
+        """Without a clock new files get the default date, on the card and in an image."""
+        dev = self.start({"DISK.D64": D64("GAMES")})
+        self.assertStatus(dev.save(8, "ONE", SHORT), 0)
+        self.assertEqual(self.card.date("ONE").split(), ["1982-08-31", "0:00"])
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        self.assertStatus(dev.save(8, "TWO", SHORT), 0)
+        entry = self.card.image("DISK.D64").entries()["TWO"]
+        self.assertEqual(list(entry[0x19:0x1e]), [82, 8, 31, 0, 0])
+
     def test_validate_with_open_file(self):
         """V closes a file that is open for writing and rebuilds the BAM."""
         dev = self.start({"DISK.D64": D64()})
