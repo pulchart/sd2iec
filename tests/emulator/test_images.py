@@ -3,7 +3,7 @@
 import random
 
 from boards import needs
-from images import D64, D71, D80, D81, D82, DNP, FORMATS
+from images import D64, D67, D71, D80, D81, D82, DNP, FORMATS
 from sd2iec import TestCase, each
 
 DATA = b"\x01\x08" + random.Random(1).randbytes(9000)
@@ -128,13 +128,15 @@ class Formats(TestCase):
         self.assertEqual(bytes(self.card.image(self.name, kind).sector(2, 3)), block)
         self.assertStatus(dev.command(8, "U1:2 0 200 0"), 66)
 
-    @each(D64, D71, D81)
-    def test_create(self, kind):
+    @each((D64, 0xa2), (D67, 0xa2), (D71, 0xa2), (D80, 0x18), (D81, 0x16), (D82, 0x18))
+    def test_create(self, kind, position):
         """N creates a new {} on the card."""
         dev = self.start({})
         name = "NEW." + kind.__name__
-        self.assertStatus(dev.command(8, "N:%s,ID" % name), 0)
-        self.card.image(name, kind).check()
+        self.assertStatus(dev.command(8, "N:%s,XY" % name), 0)
+        image = self.card.image(name, kind)
+        image.check()
+        self.assertEqual(image.sector(*kind.HEADER)[position:position + 2], b"XY")
         self.assertStatus(dev.command(8, "CD:" + name), 0)
         self.assertEqual(dev.directory(8), ("NEW", {}))
 
@@ -202,6 +204,83 @@ class Formats(TestCase):
         self.dev.command(8, "EU:$")
         self.assertStatus(self.dev.save(8, "TWO", SHORT), 0)
         self.assertEqual(set(self.image(kind).files()), {"ONE", "TWO"})
+
+
+class Create(TestCase):
+    """Create disk images on the card with N."""
+
+    def test_default_extension(self):
+        """N:NAME,ID creates a D64, a second one gives 63 and keeps the first."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:NEW,ID"), 0)
+        self.assertEqual(self.card.listing(), ["NEW.D64"])
+        self.assertStatus(dev.command(8, "CD:NEW.D64"), 0)
+        self.assertStatus(dev.save(8, "ONE", SHORT), 0)
+        self.assertStatus(dev.command(8, "CD_"), 0)
+        self.assertStatus(dev.command(8, "N:NEW,ID"), 63)
+        image = self.card.image("NEW.D64")
+        image.check()
+        self.assertEqual(image.file("ONE"), SHORT)
+
+    def test_d41(self):
+        """The extension D41 is a D64."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:NEW.D41,ID"), 0)
+        self.assertEqual(self.card.listing(), ["NEW.D41"])
+        self.card.image("NEW.D41").check()
+
+    @each("NEW.D64", "NEW.D64,A", "NEW.D64,ABC", "NEW.DNP", "NEW.DNP,99", "NEW.DNP,256", "NEW.DNP,1A0")
+    def test_wrong_id(self, name):
+        """N:{} gives 30 and creates nothing."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:" + name), 30)
+        self.assertEqual(self.card.names(), [])
+
+    def test_dnp_most_tracks(self):
+        """A DNP has up to 255 tracks of 64 KB."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:NEW.DNP,255"), 0)
+        self.assertEqual(len(self.card.read("NEW.DNP")), 255 * 65536)
+
+    @each("OLD.D64", "OLD.D64,ID")
+    def test_existing(self, name):
+        """N:{} formats an image that exists, the size stays."""
+        disk = D64("GAMES")
+        disk.add("ONE", SHORT)
+        dev = self.start({"OLD.D64": disk})
+        self.assertStatus(dev.command(8, "N:" + name), 0)
+        image = self.card.image("OLD.D64")
+        image.check()
+        self.assertEqual(dict(image.files()), {})
+        self.assertStatus(dev.command(8, "CD:OLD.D64"), 0)
+        self.assertEqual(dev.directory(8), ("OLD", {}))
+
+    def test_path(self):
+        """N//SUB:NEW.D64,XX creates the image in the directory."""
+        dev = self.start({"SUB/ONE": DATA})
+        self.assertStatus(dev.command(8, "N//SUB:NEW.D64,XX"), 0)
+        self.assertEqual(sorted(self.card.listing()), ["SUB", "SUB/NEW.D64", "SUB/ONE"])
+        self.card.image("SUB/NEW.D64").check()
+
+    def test_card_full(self):
+        """Without room for the image N gives 72 and leaves no file."""
+        self.start({})
+        self.card.fill(leave=100)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "N:NEW.D81,ID"), 72)
+        self.assertEqual(self.card.names(), ["FILLER"])
+        self.card.check()
+
+    @needs("XE5")
+    @each(0, 1, 2, 3, 4, 5)
+    def test_mode(self, mode):
+        """In XE{} N names the image, only XE5 takes names FAT can't store."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "XE%d" % mode), 3)
+        self.assertStatus(dev.command(8, "N:NEW,ID"), 0)
+        self.assertStatus(dev.command(8, "N:A<B.D64,ID"), 0 if mode == 5 else 33)
+        names = ["A{3C}B.D64", "NEW.D64"] if mode == 5 else ["NEW.D64"]
+        self.assertEqual(sorted(self.card.listing()), names)
 
 
 class Images(TestCase):
