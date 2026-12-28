@@ -47,7 +47,7 @@
 #include "dirent.h"
 #include "parser.h"     // current_part
 #include "wrapops.h"
-#include "fatops.h"     // pet2ascn()
+#include "fatops.h"     // pet2asc()
 #include "multidrive.h"
 
 /* Day of week calculation by M. Keith and T. Craver via */
@@ -57,23 +57,6 @@ static uint8_t __attribute__((unused)) day_of_week(uint16_t y, uint16_t m, uint1
   return (d+=m<3?y--:y-2,23*m/9+d+4+y/4-y/100+y/400)%7;
 }
 
-/* Convert a string from PETSCII to ASCII in-place */
-static void pet2asc(uint8_t *buf) {
-  uint8_t ch;
-  while (*buf) {
-    ch = *buf;
-    if (ch > (128+64) && ch < (128+91))
-      ch -= 128;
-    else if (ch > (96-32) && ch < (123-32))
-      ch += 32;
-    else if (ch > (192-128) && ch < (219-128))
-      ch += 128;
-    else if (ch == 255)
-      ch = '~';
-    *buf = ch;
-    buf++;
-  }
-}
 #include "doscmd.h"
 
 
