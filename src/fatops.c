@@ -3081,7 +3081,7 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
       case IMG_IS_DNP:
         /* 65536 bytes per track, 1 to 255 tracks */
         fsize = 65536UL * (100 * (id[0] - '0') + 10 * (id[1] - '0') + (id[2] - '0'));
-        if (fsize > 255 * 65536UL) {
+        if (fsize == 0 || fsize > 255 * 65536UL) {
           set_error(ERROR_SYNTAX_UNKNOWN);
           return;
         }
