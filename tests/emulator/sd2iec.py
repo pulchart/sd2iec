@@ -59,6 +59,11 @@ class Card:
     def read(self, name):
         return self._run("mcopy", "-i", self.path, "::/" + name, "-")
 
+    def date(self, name):
+        """Return the date and time of a file as mdir shows them."""
+        out = self._run("mdir", "-i", self.path, "::/" + name).decode()
+        return re.search(r"\d{4}-\d\d-\d\d +\d+:\d\d", out).group()
+
     def image(self, name, kind=D64):
         return kind(data=self.read(name))
 
