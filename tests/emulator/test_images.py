@@ -1,0 +1,382 @@
+"""Disk images of all formats and GEOS files."""
+
+import random
+
+from boards import needs
+from images import D64, D71, D81, DNP, FORMATS
+from sd2iec import TestCase, each
+
+DATA = b"\x01\x08" + random.Random(1).randbytes(9000)
+SHORT = b"\x01\x08" + random.Random(2).randbytes(700)
+
+
+class Formats(TestCase):
+    """Every disk image format."""
+
+    def enter(self, kind):
+        """Mount an empty image and format it."""
+        self.name = "DISK." + kind.__name__
+        self.dev = self.start({self.name: kind()})
+        self.assertStatus(self.dev.command(8, "CD:" + self.name), 0)
+        self.assertStatus(self.dev.command(8, "N:NAME,ID"), 0)
+
+    def image(self, kind):
+        image = self.card.image(self.name, kind)
+        image.check()
+        return image
+
+    @each(*FORMATS)
+    def test_files(self, kind):
+        """Format a {}, save, load and scratch files in it."""
+        self.enter(kind)
+        self.assertEqual(self.dev.directory(8), ("NAME", {}))
+        self.assertStatus(self.dev.save(8, "ONE", DATA), 0)
+        self.assertStatus(self.dev.save(8, "TWO", SHORT), 0)
+        image = self.image(kind)
+        self.assertEqual(image.file("ONE"), DATA)
+        self.assertEqual(image.file("TWO"), SHORT)
+        self.assertEqual(self.dev.load(8, "ONE"), DATA)
+        self.assertStatus(self.dev.command(8, "S:ONE"), 1)
+        self.assertEqual(list(self.image(kind).files()), ["TWO"])
+        self.assertEqual(self.dev.load(8, "TWO"), SHORT)
+
+    @each(*FORMATS)
+    def test_full(self, kind):
+        """A full {} gives 72, the files in it stay intact."""
+        self.enter(kind)
+        image = self.image(kind)
+        image.fill("FIRST", leave=20)
+        first = image.file("FIRST")
+        self.card.write(self.name, image)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "CD:" + self.name), 0)
+        status = dev.save(8, "BIG", DATA)
+        self.assertStatus(status, 72)
+        self.assertEqual(self.card.image(self.name, kind).file("FIRST"), first)
+        self.assertStatus(dev.command(8, "V"), 0)
+        self.assertStatus(dev.save(8, "SMALL", SHORT), 0)
+        image = self.image(kind)
+        self.assertEqual(image.file("FIRST"), first)
+        self.assertEqual(image.file("SMALL"), SHORT)
+
+    @each(*FORMATS)
+    def test_nothing_free(self, kind):
+        """SAVE to a {} without a free sector gives 72."""
+        self.enter(kind)
+        image = self.image(kind)
+        image.fill("FIRST", leave=0)
+        first = image.file("FIRST")
+        self.card.write(self.name, image)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "CD:" + self.name), 0)
+        self.assertStatus(dev.save(8, "MORE", SHORT), 72)
+        self.assertEqual(self.card.image(self.name, kind).file("FIRST"), first)
+
+    @each(*FORMATS)
+    def test_many_files(self, kind):
+        """Save 20 files in a {}, the directory needs more than one sector."""
+        self.enter(kind)
+        names = ["FILE%d" % i for i in range(20)]
+        for name in names:
+            self.assertStatus(self.dev.save(8, name, name.encode()), 0)
+        self.assertEqual(list(self.dev.directory(8)[1]), names)
+        image = self.image(kind)
+        for name in names:
+            self.assertEqual(image.file(name), name.encode())
+
+    @each(*FORMATS)
+    def test_validate(self, kind):
+        """V repairs the damaged BAM of a {}."""
+        self.enter(kind)
+        self.assertStatus(self.dev.save(8, "ONE", DATA), 0)
+        good = self.image(kind)
+        broken = self.card.image(self.name, kind)
+        for track in 1, 2, 3:
+            broken.bam(track)[1][:] = bytes(len(broken.bam(track)[1]))
+        self.card.write(self.name, broken)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "CD:" + self.name), 0)
+        self.assertStatus(dev.command(8, "V"), 0)
+        self.assertEqual(self.image(kind).data, good.data)
+
+    @each(*FORMATS)
+    def test_blocks(self, kind):
+        """Read and write a sector of a {} with U1 and U2."""
+        self.enter(kind)
+        dev = self.dev
+        track, sector = kind.HEADER
+        dev.open(8, 2, "#")
+        self.assertStatus(dev.command(8, "U1:2 0 %d %d" % (track, sector)), 0)
+        self.assertEqual(dev.read(8, 2, 256), bytes(self.image(kind).sector(track, sector)))
+        self.assertStatus(dev.command(8, "B-P:2 0"), 0)
+        block = random.Random(4).randbytes(256)
+        dev.write(8, 2, block)
+        self.assertStatus(dev.command(8, "U2:2 0 2 3"), 0)
+        self.assertEqual(bytes(self.card.image(self.name, kind).sector(2, 3)), block)
+        self.assertStatus(dev.command(8, "U1:2 0 200 0"), 66)
+
+    @each(D64, D71, D81)
+    def test_create(self, kind):
+        """N creates a new {} on the card."""
+        dev = self.start({})
+        name = "NEW." + kind.__name__
+        self.assertStatus(dev.command(8, "N:%s,ID" % name), 0)
+        self.card.image(name, kind).check()
+        self.assertStatus(dev.command(8, "CD:" + name), 0)
+        self.assertEqual(dev.directory(8), ("NEW", {}))
+
+    def test_create_dnp(self):
+        """N:NAME.DNP,003 creates a DNP with 3 tracks, it has to be formatted."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:NEW.DNP,003"), 0)
+        self.assertStatus(dev.command(8, "N:NEW.DNP,003"), 63)
+        self.assertStatus(dev.command(8, "CD:NEW.DNP"), 0)
+        self.assertStatus(dev.command(8, "N:NATIVE,ID"), 0)
+        self.card.image("NEW.DNP", DNP).check()
+
+    def test_dnp_directories(self):
+        """Subdirectories in a DNP."""
+        self.enter(DNP)
+        dev = self.dev
+        self.assertStatus(dev.command(8, "MD:SUB"), 0)
+        self.assertStatus(dev.command(8, "CD:SUB"), 0)
+        self.assertStatus(dev.save(8, "INSIDE", SHORT), 0)
+        self.assertEqual(dev.directory(8)[1], {"INSIDE": "PRG"})
+        self.assertStatus(dev.command(8, "CD:_"), 0)
+        self.assertEqual(dev.directory(8)[1], {"SUB": "DIR"})
+        self.assertStatus(dev.command(8, "V"), 0)
+        self.assertStatus(dev.command(8, "CD:SUB"), 0)
+        self.assertEqual(dev.load(8, "INSIDE"), SHORT)
+
+    def test_dnp_one_track(self):
+        """Fill the smallest DNP, it has only one track."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:NEW.DNP,001"), 0)
+        self.assertStatus(dev.command(8, "CD:NEW.DNP"), 0)
+        self.assertStatus(dev.command(8, "N:SMALL,ID"), 0)
+        self.assertStatus(dev.save(8, "ONE", SHORT), 0)
+        self.assertStatus(dev.save(8, "BIG", b"\x01\x08" + bytes(70000)), 72)
+        self.assertStatus(dev.save(8, "MORE", SHORT), 72)
+        self.assertEqual(dev.load(8, "ONE"), SHORT)
+
+    def test_dnp_last_track(self):
+        """Save a file when only the last track of a DNP is free."""
+        self.enter(DNP)
+        image = self.image(DNP)
+        image.fill("FIRST", leave=20)
+        self.card.write(self.name, image)
+        dev = self.start()
+        dev.command(8, "CD:" + self.name)
+        self.assertStatus(dev.save(8, "SMALL", SHORT), 0)
+        self.assertEqual(list(self.image(DNP).files()), ["FIRST", "SMALL"])
+
+    @each((D64, "1541", 0xe5c4), (D71, "1571", 0xe5c4), (D81, "1581", 0xa6e7))
+    def test_identity(self, kind, drive, address):
+        """M-R answers like the drive of a {}."""
+        self.enter(kind)
+        self.dev.write(8, 15, b"M-R" + address.to_bytes(2, "little") + b"\x04")
+        answer = self.dev.read(8, 15)
+        self.assertEqual(bytes(c & 0x7f for c in answer[:4]).decode(), drive)
+
+    @each(D64, D71, D81, DNP)
+    def test_locked(self, kind):
+        """EL:$ protects a {} from writing, EU:$ ends it."""
+        self.enter(kind)
+        self.assertStatus(self.dev.save(8, "ONE", SHORT), 0)
+        self.dev.command(8, "EL:$")
+        self.assertStatus(self.dev.save(8, "TWO", SHORT), 26)
+        self.assertStatus(self.dev.command(8, "S:ONE"), 26)
+        self.dev.command(8, "EU:$")
+        self.assertStatus(self.dev.save(8, "TWO", SHORT), 0)
+        self.assertEqual(set(self.image(kind).files()), {"ONE", "TWO"})
+
+
+class Images(TestCase):
+    """Disk images."""
+
+    def test_format_and_save(self):
+        """Create a D64 with N and save a file in it."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:DISK.D64,AB"), 0)
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        self.assertStatus(dev.save(8, "FILE", DATA), 0)
+        self.assertEqual(dev.load(8, "FILE"), DATA)
+        image = self.card.image("DISK.D64")
+        image.check()
+        self.assertEqual(image.file("FILE"), DATA)
+
+    def test_read_and_scratch(self):
+        """List, load and scratch files of a D64."""
+        disk = D64("GAMES")
+        disk.add("ONE", DATA)
+        disk.add("TWO", SHORT)
+        dev = self.start({"DISK.D64": disk})
+        dev.command(8, "CD:DISK.D64")
+        self.assertEqual(dev.directory(8), ("GAMES", {"ONE": "PRG", "TWO": "PRG"}))
+        self.assertEqual(dev.load(8, "TWO"), SHORT)
+        self.assertStatus(dev.command(8, "S:ONE"), 1)
+        image = self.card.image("DISK.D64")
+        image.check()
+        self.assertEqual(list(image.files()), ["TWO"])
+
+    def test_path_with_shifted_letters(self):
+        """Enter an image by a path with a shifted letter in the extension."""
+        dev = self.start({"SUB/DISK.D64": D64("GAMES")})
+        self.assertStatus(dev.command(8, b"CD//SUB/DISK.\xc464"), 0)
+        self.assertEqual(dev.directory(8)[0], "GAMES")
+
+    @each(D64, D71, D81)
+    def test_path_inside(self, kind):
+        """A path inside a {} starts at the image, a wrong one gives 39."""
+        name = "A." + kind.__name__
+        dev = self.start({"X/" + name: kind(), "X/B.D64": D64("OTHER"), "ONE": DATA})
+        self.assertStatus(dev.command(8, "CD//X/" + name), 0)
+        self.assertStatus(dev.command(8, "N:INNER,01"), 0)
+        self.assertStatus(dev.save(8, "ONE", SHORT), 0)
+        for path in "CD//X/B.D64", "CD//X/:B.D64", "CD//X", "CD/X", "CD:ONE":
+            with self.subTest(path):
+                self.assertStatus(dev.command(8, path), 39)
+        self.assertStatus(dev.command(8, "CD:B.D64"), 62)
+        for path in "CD//", "CD/":
+            self.assertStatus(dev.command(8, path), 0)
+            self.assertEqual(dev.load(8, "ONE"), SHORT)
+        self.assertEqual(dev.load(8, "//:ONE"), SHORT)
+        self.assertStatus(dev.command(8, "CD_"), 0)
+        self.assertEqual(set(dev.directory(8)[1]), {name, "B.D64"})
+
+    def test_validate_with_open_file(self):
+        """V closes a file that is open for writing and rebuilds the BAM."""
+        dev = self.start({"DISK.D64": D64()})
+        dev.command(8, "CD:DISK.D64")
+        dev.open(8, 2, "OPEN,P,W")
+        dev.write(8, 2, SHORT)
+        self.assertStatus(dev.command(8, "V"), 0)
+        self.assertStatus(dev.save(8, "OTHER", DATA), 0)
+        dev.close(8, 2)
+        image = self.card.image("DISK.D64")
+        image.check()
+        self.assertEqual(image.file("OPEN"), SHORT)
+        self.assertEqual(image.file("OTHER"), DATA)
+
+
+@needs("CVT")
+class Geos(TestCase):
+    """GEOS files and CVT."""
+
+    RECORDS = (b"first" * 80, b"second" * 90, b"third")
+
+    def geos_disk(self, **kwargs):
+        disk = D64()
+        disk.add_vlir("DOC", self.RECORDS, **kwargs)
+        return disk
+
+    def test_convert_to_cvt_and_back(self):
+        """Convert a GEOS file in an image to CVT and back."""
+        dev = self.start({"DISK.D64": self.geos_disk()})
+        dev.command(8, "CD:DISK.D64")
+        self.assertStatus(dev.command(8, "EC:DOC,C"), 0)
+        image = self.card.image("DISK.D64")
+        image.check()
+        self.assertStatus(dev.command(8, "EC:DOC,G"), 0)
+        image = self.card.image("DISK.D64")
+        index = image.sector(*image.files()["DOC"][1])
+        for i, record in enumerate(self.RECORDS):
+            self.assertEqual(image.read(tuple(index[2 + i * 2:4 + i * 2])), record)
+
+    def test_convert_shared_records(self):
+        """A GEOS file with shared sectors is refused and not changed."""
+        disk = self.geos_disk(shared=True)
+        dev = self.start({"DISK.D64": disk})
+        dev.command(8, "CD:DISK.D64")
+        self.assertStatus(dev.command(8, "EC:DOC,C"), 64)
+        self.assertEqual(self.card.read("DISK.D64"), bytes(disk.data))
+
+    def test_convert_to_existing_name(self):
+        """Convert a CVT when another file has the name inside it."""
+        dev = self.start({"DISK.D64": self.geos_disk()})
+        dev.command(8, "CD:DISK.D64")
+        dev.command(8, "EC:DOC,C")
+        dev.command(8, "R:OTHER=DOC")
+        dev.save(8, "DOC", SHORT)
+        self.assertStatus(dev.command(8, "EC:OTHER,G"), 63)
+        self.assertEqual(set(self.card.image("DISK.D64").files()), {"DOC", "OTHER"})
+
+    def test_copy_missing_record(self):
+        """Copy one VLIR record, a missing record gives 50."""
+        dev = self.start({"DISK.D64": self.geos_disk()})
+        dev.command(8, "CD:DISK.D64")
+        dev.open(8, 2, "DOC,V")
+        cvt = dev.read(8, 2)
+        dev.close(8, 2)
+        dev = self.start({"DOC.CVT": cvt})
+        dev.write(8, 15, b"P\x0f\x01\r")
+        self.assertStatus(dev.command(8, "C:COPY=DOC"), 0)
+        self.assertEqual(dev.load(8, "COPY"), self.RECORDS[1])
+        dev.write(8, 15, b"P\x0f\x09\r")
+        self.assertStatus(dev.command(8, "C:COPY2=DOC"), 50)
+
+
+def entry(filetype, file, name):
+    """Return a line of an M2I."""
+    return b"%s:%-12s:%-16s\r\n" % (filetype, file, name)
+
+
+class M2I(TestCase):
+    """Change files in an M2I, the list and the files on the card must match."""
+
+    HEAD = b"%-16s\r\n" % b"M2I DISK"
+    ONE = entry(b"P", b"ONE.PRG", b"FIRST")
+    TWO = entry(b"S", b"TWO.SEQ", b"SECOND")
+
+    def setUp(self):
+        super().setUp()
+        self.dev = self.start({"DISK.M2I": self.HEAD + self.ONE + self.TWO,
+                               "ONE.PRG": DATA, "TWO.SEQ": SHORT})
+        self.assertStatus(self.dev.command(8, "CD:DISK.M2I"), 0)
+
+    def check(self, *lines, **files):
+        self.assertEqual(self.card.read("DISK.M2I"), self.HEAD + b"".join(lines))
+        files = {name.replace("_", "."): data for name, data in files.items()}
+        self.assertEqual(set(self.card.listing()), {"DISK.M2I", *files})
+        for name, data in files.items():
+            self.assertEqual(self.card.read(name), data, name)
+
+    def test_save(self):
+        """Save two files in an M2I and load them after a power off."""
+        for name in "THIRD", "FOURTH":
+            self.assertStatus(self.dev.save(8, name, SHORT + name.encode()), 0)
+        self.check(self.ONE, self.TWO, entry(b"P", b"00000000", b"THIRD"),
+                   entry(b"P", b"00000001", b"FOURTH"), ONE_PRG=DATA, TWO_SEQ=SHORT,
+                   **{"00000000": SHORT + b"THIRD", "00000001": SHORT + b"FOURTH"})
+        dev = self.start()
+        self.assertStatus(dev.command(8, "CD:DISK.M2I"), 0)
+        self.assertEqual(dev.directory(8), ("M2I DISK", {
+            "FIRST": "PRG", "SECOND": "SEQ", "THIRD": "PRG", "FOURTH": "PRG"}))
+        self.assertEqual(dev.load(8, "FOURTH"), SHORT + b"FOURTH")
+
+    def test_save_an_existing_name(self):
+        """SAVE does not replace a file of an M2I."""
+        self.assertStatus(self.dev.save(8, "FIRST", SHORT), 63)
+        self.check(self.ONE, self.TWO, ONE_PRG=DATA, TWO_SEQ=SHORT)
+
+    def test_append(self):
+        """Append to a file in an M2I with ,A."""
+        self.dev.open(8, 2, "SECOND,S,A")
+        self.dev.write(8, 2, b"more")
+        self.dev.close(8, 2)
+        self.assertStatus(self.dev.status(8), 0)
+        self.check(self.ONE, self.TWO, ONE_PRG=DATA, TWO_SEQ=SHORT + b"more")
+
+    def test_rename(self):
+        """Rename a file in an M2I, its file on the card keeps the name."""
+        self.assertStatus(self.dev.command(8, "R:NEW=FIRST"), 0)
+        self.check(entry(b"P", b"ONE.PRG", b"NEW"), self.TWO, ONE_PRG=DATA, TWO_SEQ=SHORT)
+        self.assertEqual(self.dev.load(8, "NEW"), DATA)
+
+    def test_scratch(self):
+        """Scratch a file in an M2I, the next SAVE uses its line again."""
+        self.assertStatus(self.dev.command(8, "S:FIRST"), 1)
+        self.check(b"-" + self.ONE[1:], self.TWO, TWO_SEQ=SHORT)
+        self.assertStatus(self.dev.save(8, "NEW", DATA), 0)
+        self.check(entry(b"P", b"00000000", b"NEW"), self.TWO, TWO_SEQ=SHORT,
+                   **{"00000000": DATA})

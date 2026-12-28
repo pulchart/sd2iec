@@ -367,6 +367,8 @@ make dist
 
 `make check-size` builds everything and fails when a build outgrows flash or leaves too little RAM for the stack. Limits: `scripts/check-size.py`.
 
+`make test` tests the firmware in an emulator, `make test-card` writes a test for a real C128 to an SD card. See [tests/README.md](tests/README.md).
+
 ## Version
 
 The version format is `<major>.<build>[.<revision>]-JPU[+LCD|+OLED]`, for example `1.208.1-JPU`, `1.208.1-JPU+LCD` and `1.208.1-JPU+OLED`.

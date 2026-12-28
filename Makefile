@@ -2,9 +2,11 @@
 
 ifndef CONFIG
   CONFIG = config
+  # targets like dist and test need no config
+  QUIET  := 2>/dev/null
 endif
 
-CONFDATA     := $(shell scripts/configparser.pl --confdata $(CONFIG))
+CONFDATA     := $(shell scripts/configparser.pl --confdata $(CONFIG) $(QUIET))
 CONFIGSUFFIX := $(word 1,$(CONFDATA))
 OBJDIR       := obj-$(CONFIGSUFFIX)
 CONFFILES    := $(wordlist 2,99,$(CONFDATA))
@@ -71,6 +73,50 @@ check-size: dist
 	  dirs="$$dirs obj-$$(scripts/configparser.pl --confdata configs/config-$$c | cut -d' ' -f1)"; \
 	done; \
 	scripts/check-size.py $$dirs
+
+# "make test" runs the firmware of the TESTCONFIGS boards in an emulator, see
+# tests/README.md. TESTS="-k name" runs only the tests with that name.
+TESTCONFIGS := larsp larsp-lcd larsp-oled evo2 evo2-lcd evo2-oled
+HOSTCC      ?= cc
+PYTHON      ?= python3
+RUNTESTS     = $(PYTHON) -B tests/run.py --boards $(TESTCONFIGS)
+
+.PHONY: test
+test: obj-emu/emu
+	$(Q)for c in $(TESTCONFIGS); do \
+	  $(MAKE) --no-print-directory CONFIG=configs/config-$$c || exit 1; \
+	done
+	$(Q)$(RUNTESTS) $(TESTS)
+
+# "make test-dist" runs the same tests with the files in dist and builds nothing
+.PHONY: test-dist
+test-dist: obj-emu/emu
+	$(Q)$(RUNTESTS) --firmware 'dist/$(DISTNAME)-m1284p-%s.bin' $(TESTS)
+
+# "make test-coverage DIR=<directory>" joins the runs saved with --save-coverage
+.PHONY: test-coverage
+test-coverage:
+	$(Q)$(PYTHON) -B tests/coverage.py $(DIR) --boards $(TESTCONFIGS) \
+	  --firmware 'dist/$(DISTNAME)-m1284p-%s.bin'
+
+# "make test-card CARD=<mount point> BOARD=<config>" writes the firmware and the
+# test for the C128 to a card, without BOARD only the test, see tests/README.md
+.PHONY: test-card
+test-card:
+	$(if $(CARD),,$(error CARD is not set, see tests/README.md))
+ifdef BOARD
+	$(if $(wildcard configs/config-$(BOARD)),,$(error there is no configs/config-$(BOARD)))
+	$(Q)$(MAKE) --no-print-directory CONFIG=configs/config-$(BOARD)
+	$(Q)suffix=$$(scripts/configparser.pl --confdata configs/config-$(BOARD) | cut -d' ' -f1); \
+	$(PYTHON) -B tests/c128/card.py "$(CARD)" obj-$$suffix/sd2iec.bin $(DISTNAME)-$$suffix.bin
+else
+	$(Q)$(PYTHON) -B tests/c128/card.py "$(CARD)"
+endif
+
+obj-emu/emu: tests/emulator/emu.c
+	$(E) "  HOSTCC $<"
+	$(Q)mkdir -p obj-emu
+	$(Q)$(HOSTCC) -O2 -Wall -Wextra -o $@ $<
 
 # "make dist-bootloader" downloads the AVR bootloader hex files into dist/
 BOOTLOADER_VERSION ?= 0.4.1
