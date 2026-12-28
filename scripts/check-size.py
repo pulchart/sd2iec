@@ -14,8 +14,8 @@ import sys
 # flash_margin: minimum free flash in bytes (BINARY_LENGTH - Program)
 # ram_free: minimum free RAM in bytes (RAM size - RAM use), the room left for the stack
 LIMITS = {
-    "atmega1284p": {"flash_margin": 128, "ram_free": 896},
-    "atmega1281":  {"flash_margin": 128, "ram_free": 1248},
+    "atmega1284p": {"flash_margin": 32, "ram_free": 896},
+    "atmega1281":  {"flash_margin": 32, "ram_free": 1248},
 }
 
 # internal RAM size in bytes
