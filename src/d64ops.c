@@ -3587,31 +3587,24 @@ static void format_dnp_image(uint8_t part, buffer_t *buf, uint8_t *name, uint8_t
 uint8_t d64_format_full;
 
 #ifdef CONFIG_D80D82
-static void format_d80_image(uint8_t part, buffer_t *buf, uint8_t *name, uint8_t *idbuf) {
-  allocate_sector(part, 39, 0);
-  allocate_sector(part, 39, 1);
-  allocate_sector(part, 38, 0);
-  allocate_sector(part, 38, 3);
-  
-  uint8_t *ptr = bam_buffer->data;
-  *ptr++ = 38;
-  *ptr++ = 3;
-  *ptr++ = 0x43;
-  *ptr++ = 0;
-  *ptr++ = 1;
-  *ptr++ = 0x33;
+/* Set the link and the range of tracks (last is exclusive) in a BAM sector */
+static void format_d8x_bam(uint8_t part, uint8_t first, uint8_t last, uint8_t track, uint8_t sector) {
+  /* loads the BAM sector that covers the first track into bam_buffer */
+  (void)sectors_free(part, first);
 
-  (void)sectors_free(part, 52);
-  ptr = bam_buffer->data;
-  *ptr++ = 39;
-  *ptr++ = 1;
+  uint8_t *ptr = bam_buffer->data;
+  *ptr++ = track;
+  *ptr++ = sector;
   *ptr++ = 0x43;
   *ptr++ = 0;
-  *ptr++ = 0x33;
-  *ptr++ = 0x4e;
+  *ptr++ = first;
+  *ptr++ = last;
   bam_buffer->mustflush = 1;
-  
-  ptr = buf->data;
+}
+
+/* Write the header and the first directory sector */
+static void format_d8x_header(uint8_t part, buffer_t *buf, uint8_t *name, uint8_t *idbuf) {
+  uint8_t *ptr = buf->data;
   memset(ptr, 0, 256);
   *ptr++ = 38;
   *ptr++ = 0;
@@ -3628,6 +3621,17 @@ static void format_d80_image(uint8_t part, buffer_t *buf, uint8_t *name, uint8_t
   clear_dir_sector(part, 39, 1, buf->data);
 }
 
+static void format_d80_image(uint8_t part, buffer_t *buf, uint8_t *name, uint8_t *idbuf) {
+  allocate_sector(part, 39, 0);
+  allocate_sector(part, 39, 1);
+  allocate_sector(part, 38, 0);
+  allocate_sector(part, 38, 3);
+
+  format_d8x_bam(part,  1, 51, 38, 3);
+  format_d8x_bam(part, 51, 78, 39, 1);
+  format_d8x_header(part, buf, name, idbuf);
+}
+
 static void format_d82_image(uint8_t part, buffer_t *buf, uint8_t *name, uint8_t *idbuf) {
   allocate_sector(part, 39, 0);
   allocate_sector(part, 39, 1);
@@ -3635,61 +3639,12 @@ static void format_d82_image(uint8_t part, buffer_t *buf, uint8_t *name, uint8_t
   allocate_sector(part, 38, 3);
   allocate_sector(part, 38, 6);
   allocate_sector(part, 38, 9);
-  
-  uint8_t *ptr = bam_buffer->data;
-  *ptr++ = 38;
-  *ptr++ = 3;
-  *ptr++ = 0x43;
-  *ptr++ = 0;
-  *ptr++ = 1;
-  *ptr++ = 0x33;
-  bam_buffer->mustflush = 1;
 
-  (void)sectors_free(part, 52);
-  ptr = bam_buffer->data;
-  *ptr++ = 38;
-  *ptr++ = 6;
-  *ptr++ = 0x43;
-  *ptr++ = 0;
-  *ptr++ = 0x33;
-  *ptr++ = 0x65;
-  bam_buffer->mustflush = 1;
-
-  (void)sectors_free(part, 102);
-  ptr = bam_buffer->data;
-  *ptr++ = 38;
-  *ptr++ = 9;
-  *ptr++ = 0x43;
-  *ptr++ = 0;
-  *ptr++ = 0x65;
-  *ptr++ = 0x97;
-  bam_buffer->mustflush = 1;
-
-  (void)sectors_free(part, 152);
-  ptr = bam_buffer->data;
-  *ptr++ = 39;
-  *ptr++ = 1;
-  *ptr++ = 0x43;
-  *ptr++ = 0;
-  *ptr++ = 0x97;
-  *ptr++ = 0x9B;
-  bam_buffer->mustflush = 1;
-  
-  ptr = buf->data;
-  memset(ptr, 0, 256);
-  *ptr++ = 38;
-  *ptr++ = 0;
-  *ptr++ = 0x43;
-
-  /* copy disk label and ID to buffer */
-  idbuf[3] = '2';
-  idbuf[4] = 'C';
-  format_copy_label(part, buf->data, name, idbuf);
-
-  if (image_write(part, 0x44e00L, buf->data, 256, 0))
-    return;
-
-  clear_dir_sector(part, 39, 1, buf->data);
+  format_d8x_bam(part,   1,  51, 38, 3);
+  format_d8x_bam(part,  51, 101, 38, 6);
+  format_d8x_bam(part, 101, 151, 38, 9);
+  format_d8x_bam(part, 151, 155, 39, 1);
+  format_d8x_header(part, buf, name, idbuf);
 }
 #endif
 
