@@ -2223,7 +2223,6 @@ static void capture_fl_data(uint16_t address, uint8_t length) {
 }
 
 
-#if defined(CONFIG_MD_IDENT) && defined(CONFIG_LOADER_GEOS)
 /* Look up datacrc in the CRC table, on a match mark the loader as */
 /* detected and set its RX/TX functions. Returns the loader type.   */
 static uint8_t detect_loader(void) {
@@ -2254,7 +2253,6 @@ static uint8_t detect_loader(void) {
   }
   return loader;
 }
-#endif
 
 static void handle_memwrite(void) {
   uint16_t address;
@@ -2316,35 +2314,7 @@ static void handle_memwrite(void) {
   }
 
   /* Figure out the fastloader based on the current CRC */
-#if defined(CONFIG_MD_IDENT) && defined(CONFIG_LOADER_GEOS)
   uint8_t loader = detect_loader();
-#else
-  const struct fastloader_crc_s *crcptr = fl_crc_table;
-  uint8_t loader;
-
-  while ( (loader = pgm_read_byte(&crcptr->loadertype)) != FL_NONE ) {
-    if (datacrc == pgm_read_word(&crcptr->crc))
-      break;
-
-    crcptr++;
-  }
-
-  /* Set RX/TX function pointers */
-  if (loader != FL_NONE) {
-    detected_loader = loader;
-
-#ifdef HAVE_RXTX_TABLE
-    uint8_t index;
-
-    index = pgm_read_word(&crcptr->rxtx);
-
-    if (index != RXTX_NONE) {
-      fast_get_byte  = (fastloader_rx_t)pgm_read_word(&(fl_rxtx_table[index].rxfunc));
-      fast_send_byte = (fastloader_tx_t)pgm_read_word(&(fl_rxtx_table[index].txfunc));
-    }
-#endif
-  }
-#endif
 
   /* partially capture uploaded data */
   if (capture_buffer != NULL)
@@ -3023,6 +2993,17 @@ static void parse_timeread(void) {
 }
 
 /* --- T-W --- */
+
+/* Parse the time after the date, ptr points to the separator before it */
+static void parse_hms(struct tm *time, uint8_t *ptr) {
+  ptr++;
+  time->tm_hour = parse_number(&ptr);
+  ptr++;
+  time->tm_min  = parse_number(&ptr);
+  ptr++;
+  time->tm_sec  = parse_number(&ptr);
+}
+
 static void parse_timewrite(void) {
 
   /* day of week calculation by M. Keith and T. Craver via */
@@ -3056,12 +3037,7 @@ static void parse_timewrite(void) {
     time.tm_mday = parse_number(&ptr);
     ptr++;
     time.tm_year = parse_number(&ptr);
-    ptr++;
-    time.tm_hour = parse_number(&ptr);
-    ptr++;
-    time.tm_min  = parse_number(&ptr);
-    ptr++;
-    time.tm_sec  = parse_number(&ptr);
+    parse_hms(&time, ptr);
     if (command_buffer[28] == 'M') {
       /* Adjust for AM/PM only if AM/PM is actually supplied */
       if (time.tm_hour == 12)
@@ -3121,12 +3097,7 @@ static void parse_timewrite(void) {
     time.tm_mon  = parse_number(&ptr);
     ptr++;
     time.tm_mday = parse_number(&ptr);
-    ptr++;
-    time.tm_hour = parse_number(&ptr);
-    ptr++;
-    time.tm_min  = parse_number(&ptr);
-    ptr++;
-    time.tm_sec  = parse_number(&ptr);
+    parse_hms(&time, ptr);
     time.tm_wday = day_of_week(time.tm_year, time.tm_mon, time.tm_mday);
     break;
 
