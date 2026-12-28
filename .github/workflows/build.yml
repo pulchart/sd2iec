@@ -1,0 +1,159 @@
+name: build
+
+on:
+  push:
+    branches: [lcd]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and size check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      suffix: ${{ steps.suffix.outputs.suffix }}
+    # the size of the firmware depends on the avr-gcc version
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: Install the tools
+        run: >
+          dnf -y install --setopt=install_weak_deps=False
+          avr-gcc avr-libc avr-binutils make perl python3
+
+      # the commit itself, not its merge with the target branch
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: CI suffix, part of the version and of the file names
+        id: suffix
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) suffix=-pr$PR ;;
+            push) suffix=-$GITHUB_REF_NAME ;;
+            *) suffix=-ci ;;
+          esac
+          suffix=$suffix.$(echo "$SHA" | cut -c1-7)
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+
+      - name: Build the release boards and check their size
+        env:
+          CI_SUFFIX: ${{ steps.suffix.outputs.suffix }}
+        run: make -j"$(nproc)" check-size
+
+      - uses: actions/upload-artifact@v7
+        id: firmware
+        with:
+          name: firmware${{ steps.suffix.outputs.suffix }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Link the firmware in the summary
+        env:
+          URL: ${{ steps.firmware.outputs.artifact-url }}
+        run: printf '\n[Download the firmware](%s)\n\n' "$URL" >> "$GITHUB_STEP_SUMMARY"
+
+      # to find the source line of an address
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debug${{ steps.suffix.outputs.suffix }}
+          path: obj-*/sd2iec.elf
+          if-no-files-found: error
+
+  # one job with its own report for each suite of tests/run.py
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: commands
+            name: Files, commands and settings
+          - suite: images
+            name: Disk images and swap lists
+          - suite: multidrive
+            name: Multiple drives
+          - suite: modes
+            name: Extension modes
+          - suite: robust
+            name: Error handling and power loss
+    name: "Test: ${{ matrix.name }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: Install the tools
+        run: >
+          dnf -y install --setopt=install_weak_deps=False
+          dosfstools gcc make mtools perl python3
+
+      # the commit itself, not its merge with the target branch
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware${{ needs.build.outputs.suffix }}
+          path: dist/
+
+      - name: Run the tests in the emulator
+        env:
+          CI_SUFFIX: ${{ needs.build.outputs.suffix }}
+        run: make test-dist TESTS="--suite ${{ matrix.suite }} --save-coverage coverage"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-${{ matrix.suite }}
+          path: coverage/
+          retention-days: 1
+          if-no-files-found: error
+
+  coverage:
+    name: Code coverage
+    needs: [build, test]
+    # also when a test failed
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # needs avr-binutils that can read the .elf files of the build
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: Install the tools
+        run: >
+          dnf -y install --setopt=install_weak_deps=False
+          avr-binutils make perl python3
+
+      # the commit itself, not its merge with the target branch
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware${{ needs.build.outputs.suffix }}
+          path: dist/
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: debug${{ needs.build.outputs.suffix }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: coverage/
+          merge-multiple: true
+
+      - name: Join the coverage of the tests
+        env:
+          CI_SUFFIX: ${{ needs.build.outputs.suffix }}
+        run: make test-coverage DIR=coverage

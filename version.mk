@@ -8,3 +8,9 @@ MINOR = 208
 PATCHLEVEL = 1
 FIX =
 PRERELEASE = -JPU
+
+# CI sets CI_SUFFIX (-pr<n>.<hash>, ...), it replaces -JPU. Capitals because
+# the computer shows them as PETSCII, the file names in dist are small.
+ifneq ($(CI_SUFFIX),)
+PRERELEASE := $(shell echo '$(CI_SUFFIX)' | tr a-z A-Z)
+endif
