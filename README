@@ -359,11 +359,12 @@ Supported commands:
   resp. off for this command, see XN+/XN-.
 
   If no image is mounted and 1. the "name" part of the command includes a
-  known D64 file extension (.D64/.D41/.D71/.D81) and 2. no file with that
-  name exists, an image file in the respective format (.D41 is a synonym
-  for .D64) is created. The disk label is derived from the filename by
-  removing the extension. As this is a full format, it requires an id to
-  be present in the command string.
+  known disk image extension (.D64/.D41/.D67/.D71/.D80/.D81/.D82) and
+  2. no file with that name exists, an image file in the respective format
+  (.D41 is a synonym for .D64) is created. The disk label is derived from
+  the filename by removing the extension. As this is a full format, it
+  requires an id to be present in the command string, otherwise it ends
+  with 30,SYNTAX ERROR.
 
   If an image file with that name already exists, it is formatted, like
   if it was mounted.
@@ -371,7 +372,7 @@ Supported commands:
   A name that contains *, ?, = or " is refused with 30,SYNTAX ERROR, as
   the 1541, 1571 and 1581 do.
 
-  If the name doesn't end in a known D64 image extension, it defaults to
+  If the name doesn't end in a known disk image extension, it defaults to
   ".D64". As a precaution and exception to the rules above, an existing
   image will not be formatted if the filename results from adding the
   default extension. In this case the command aborts with a "FILE EXISTS"
