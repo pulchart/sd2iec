@@ -83,6 +83,8 @@ jobs:
             name: Multiple drives
           - suite: modes
             name: Extension modes
+          - suite: loaders
+            name: Fast loaders
           - suite: robust
             name: Error handling and power loss
     name: "Test: ${{ matrix.name }}"

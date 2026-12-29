@@ -26,6 +26,7 @@ SUITES = {
     "images": ("Disk images and swap lists", ["test_images.py", "test_change.py"]),
     "multidrive": ("Multiple drives", ["test_multidrive.py", "test_c128.py"]),
     "modes": ("Extension modes", ["test_modes.py"]),
+    "loaders": ("Fast loaders", ["test_loaders.py"]),
     "robust": ("Error handling and power loss", ["test_robust.py"]),
 }
 WORST = [MARKS[r] for r in ("failed", "known bug", "passed", "skipped")]

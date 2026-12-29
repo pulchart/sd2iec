@@ -33,12 +33,12 @@ Other ways to run them:
 |---|---|
 | `make test TESTCONFIGS=larsp-oled` | tests only one board |
 | `make test TESTS="-k load_star"` | runs only the tests with `load_star` in the name |
-| `make test TESTS="--suite modes"` | runs only one suite: `commands`, `images`, `multidrive`, `modes` or `robust` |
+| `make test TESTS="--suite modes"` | runs only one suite: `commands`, `images`, `multidrive`, `modes`, `loaders` or `robust` |
 | `make test TESTS="-v"` | shows each test when it is done |
 | `make test TESTS="--coverage"` | shows how much of the firmware the tests ran |
 | `make test-dist` | tests the firmware in `dist` and builds nothing |
 
-JiffyDOS, the fast loaders, the clock chip and the parallel cable are not emulated. Boards that are not wired like larsp or evo2 can only be tested on real hardware.
+The tests read and write sectors with the fast loaders of GEOS and Wheels, following the description of their protocol in `doc`. The programs themselves and their boot loaders are not tested. JiffyDOS, the other fast loaders, the clock chip and the parallel cable are not emulated. Boards that are not wired like larsp or evo2 can only be tested on real hardware.
 
 ## Test on a C128
 
@@ -107,6 +107,7 @@ Delete the directory `SD2TEST` from the card.
 | `emulator/test_change.py` | changing between directories and disk images, swap lists and what the display shows |
 | `emulator/test_images.py` | every disk image format, GEOS files and M2I (only with `CONFIG_M2I`) |
 | `emulator/test_multidrive.py` | several devices and drives, `DRIVES.CFG`, dual drives and containers |
+| `emulator/test_loaders.py` | reading and writing sectors with the fast loaders of GEOS and Wheels |
 | `emulator/test_robust.py` | full card, write errors, power cuts and damaged commands |
 | `emulator/test_c128.py` | the programs for the C128, followed in the emulator |
 | `c128/test.bas`, `c128/drives.bas` | the programs for the C128 |

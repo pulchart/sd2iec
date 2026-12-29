@@ -35,6 +35,10 @@
      lcd                  display on flag, 2 lines of 20 characters
      listen <dev> <sa> <hex>   LISTEN, secondary address, data with EOI
      talk <dev> <sa> <max>     TALK, secondary address, read until EOI
+     fast start           a fast loader begins, CLOCK low until DATA is low
+     fast send <n> <hex>  a block with the timing n of fast_timings
+     fast receive <n> <len>
+     fast end             release the lines
      quit
 */
 
@@ -1153,6 +1157,122 @@ static int host_talk(uint8_t dev, uint8_t secondary, uint8_t *data, int max) {
   return len;
 }
 
+/* The computer side of the loaders of GEOS and Wheels, see the files in doc. */
+/* A byte starts with CLOCK low, then CLOCK and DATA have two bits at a time. */
+struct fast_bits {
+  uint8_t time[5];                      /* us, the last one is the end */
+  uint8_t clock[4], data[4];            /* bit numbers */
+  uint8_t inverted;                     /* mask of the bits with a low line for 1 */
+  uint8_t clock_first;                  /* the drive waits for CLOCK before DATA low */
+};
+
+static const struct {
+  struct fast_bits send, receive;       /* as the computer sees it */
+} fast_timings[] = {
+  /* 0: Wheels, 1541 */
+  { { { 16, 26, 41, 54, 74 }, { 7, 6, 3, 2 }, { 5, 4, 1, 0 }, 0xff, 0 },
+    { {  9, 23, 37, 51, 73 }, { 3, 2, 7, 6 }, { 1, 0, 5, 4 }, 0xff, 0 } },
+  /* 1: Wheels, other drives, and GEOS, 1581 with Configure 2.1 */
+  { { { 15, 29, 40, 51, 71 }, { 4, 6, 3, 2 }, { 5, 7, 1, 0 }, 0xff, 0 },
+    { {  7, 14, 24, 33, 45 }, { 0, 2, 4, 6 }, { 1, 3, 5, 7 }, 0x00, 0 } },
+  /* 2: Wheels 4.4, 1541 and 1571 */
+  { { { 17, 28, 45, 61, 81 }, { 7, 6, 3, 2 }, { 5, 4, 1, 0 }, 0xff, 1 },
+    { {  9, 23, 37, 51, 73 }, { 3, 2, 7, 6 }, { 1, 0, 5, 4 }, 0xff, 0 } },
+  /* 3: Wheels 4.4, 1581 */
+  { { { 15, 26, 37, 48, 60 }, { 0, 2, 4, 6 }, { 1, 3, 5, 7 }, 0xff, 1 },
+    { {  7, 15, 26, 37, 52 }, { 0, 2, 4, 6 }, { 1, 3, 5, 7 }, 0x00, 1 } },
+  /* 4: GEOS, 1541 */
+  { { { 15, 29, 43, 59, 79 }, { 4, 6, 3, 2 }, { 5, 7, 1, 0 }, 0xff, 0 },
+    { { 18, 28, 39, 51, 70 }, { 3, 2, 4, 6 }, { 1, 0, 5, 7 }, 0x0f, 0 } },
+  /* 5: GEOS, 1571 and 1581 */
+  { { { 15, 29, 40, 51, 71 }, { 4, 6, 3, 2 }, { 5, 7, 1, 0 }, 0xff, 0 },
+    { {  9, 20, 32, 44, 66 }, { 3, 2, 4, 6 }, { 1, 0, 5, 7 }, 0x0f, 0 } },
+};
+#define FAST_TIMINGS (sizeof(fast_timings) / sizeof(*fast_timings))
+
+/* CLOCK high, the device answers with DATA high when it is ready */
+static int fast_block_start(void) {
+  release(CLK | DATA);
+  if (!wait_line(DATA, 1, 5000000))
+    return fail("fast loader not ready");
+  sleep_us(20);
+  return 0;
+}
+
+/* A drive that waits for CLOCK must keep DATA high until then */
+static int fast_block_end(const struct fast_bits *t) {
+  if (t->clock_first) {
+    sleep_us(30);
+    if (!(iec_lines() & DATA))
+      return fail("DATA low before CLOCK");
+    pull(CLK);
+  }
+  if (!wait_line(DATA, 0, 20000))
+    return fail("block not acknowledged");
+  pull(CLK);
+  sleep_us(100);                        /* the computer prepares the next one */
+  return 0;
+}
+
+static void fast_lines(const struct fast_bits *t, uint8_t byte, int pair) {
+  release(CLK | DATA);
+  pull((byte >> t->clock[pair] & 1 ? CLK : 0) | (byte >> t->data[pair] & 1 ? DATA : 0));
+}
+
+/* The bits are only right from 3 us before to 3 us after their time */
+static void fast_send(const struct fast_bits *t, const uint8_t *data, int len) {
+  if (fast_block_start())
+    return;
+  while (len--) {
+    uint8_t byte = data[len] ^ ~t->inverted;    /* 1: a low line */
+    int     now  = 6;
+
+    pull(CLK);
+    sleep_us(now);
+    for (int i = 0; i < 4; i++) {
+      fast_lines(t, ~byte, i);
+      sleep_us(t->time[i] - 3 - now);
+      fast_lines(t, byte, i);
+      sleep_us(6);
+      now = t->time[i] + 3;
+    }
+    release(CLK | DATA);
+    if (!len && !t->clock_first)
+      pull(CLK);                        /* GEOS does not wait for it */
+    sleep_us(t->time[4] + 15 - now);
+  }
+  fast_block_end(t);
+}
+
+/* The bits must be stable from 3 us after their time to 3 us before the next */
+static int fast_receive(const struct fast_bits *t, uint8_t *data, int len) {
+  if (fast_block_start())
+    return 0;
+  for (int n = len; n--; ) {
+    int now = 3;
+
+    data[n] = 0;
+    pull(CLK);
+    sleep_us(now);
+    release(CLK);
+    for (int i = 0; i < 4; i++) {
+      uint8_t lines;
+
+      sleep_us(t->time[i] + 3 - now);
+      lines = iec_lines() & (CLK | DATA);
+      now   = t->time[i + 1] - 3;
+      sleep_us(now - t->time[i] - 3);
+      if (lines != (iec_lines() & (CLK | DATA)))
+        return fail("bits at the wrong time");
+      data[n] |= !!(lines & CLK) << t->clock[i] | !!(lines & DATA) << t->data[i];
+    }
+    data[n] ^= t->inverted;
+    sleep_us(t->time[4] + (n ? 15 : 5) - now);
+  }
+  fast_block_end(t);
+  return len;
+}
+
 static void answer(const uint8_t *data, int len) {
   if (bus_error) {
     printf("ERR %s\n", bus_error);
@@ -1206,6 +1326,18 @@ static void host_main(void) {
       memcpy(data + 1, lcd_ddram, 20);
       memcpy(data + 21, lcd_ddram + 64, 20);
       len = 41;
+    } else if (!strncmp(line, "fast start", 10)) {
+      pull(CLK);
+      sleep_us(20000);                  /* DATA is still low from the command */
+      if (!wait_line(DATA, 0, 1000000))
+        fail("fast loader not started");
+    } else if (sscanf(line, "fast send %u %s", &a, hex) == 2 && a < FAST_TIMINGS) {
+      fast_send(&fast_timings[a].send, data, parse_hex(hex, data));
+    } else if (sscanf(line, "fast receive %u %u", &a, &b) == 2 && a < FAST_TIMINGS) {
+      len = fast_receive(&fast_timings[a].receive, data, b < sizeof(data) ? b : sizeof(data));
+    } else if (!strncmp(line, "fast end", 8)) {
+      release(LINES);
+      sleep_us(20000);
     } else if (sscanf(line, "listen %u %u %s", &a, &b, hex) >= 2) {
       host_listen(a, b, data, parse_hex(hex, data));
     } else if (sscanf(line, "talk %u %u %u", &a, &b, &c) == 3) {

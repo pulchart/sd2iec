@@ -200,6 +200,20 @@ class Device:
         self.write(dev, 15, text)
         return self.status(dev)
 
+    # a fast loader, the timing is a number in fast_timings of emu.c
+
+    def fast_start(self):
+        self._do("fast start")
+
+    def fast_send(self, timing, data):
+        self._do("fast send %d %s" % (timing, data.hex()))
+
+    def fast_receive(self, timing, size):
+        return self._do("fast receive %d %d" % (timing, size))
+
+    def fast_end(self):
+        self._do("fast end")
+
     def load(self, dev, name):
         """Return the data of a file, None if there is none."""
         self.open(dev, 0, name)
