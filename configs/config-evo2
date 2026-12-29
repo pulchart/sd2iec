@@ -102,3 +102,6 @@ CONFIG_MD_DHD=y
 
 # GEOS files as CVT on FAT, the ,V open mode
 CONFIG_CVT=y
+
+# LP devices, an address records like a printer
+CONFIG_MD_LP=y
