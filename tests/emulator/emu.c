@@ -1093,10 +1093,10 @@ static void end_transfer(uint8_t cmd) {
 static void host_listen(uint8_t dev, uint8_t secondary, const uint8_t *data, int len) {
   if (address(0x20 | dev, secondary))
     return;
-  if (len) {
-    sleep_us(40);
-    release(ATN);
-  }
+  sleep_us(40);
+  release(ATN);
+  if (!len)
+    sleep_us(200);                      /* the KERNAL of the C128 waits before UNLISTEN */
   for (int i = 0; i < len; i++)
     if (send_byte(data[i], i == len - 1))
       return;
