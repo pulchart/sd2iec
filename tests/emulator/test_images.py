@@ -423,6 +423,7 @@ def entry(filetype, file, name):
     return b"%s:%-12s:%-16s\r\n" % (filetype, file, name)
 
 
+@needs("M2I")
 class M2I(TestCase):
     """Change files in an M2I, the list and the files on the card must match."""
 

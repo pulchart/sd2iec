@@ -105,7 +105,7 @@ Delete the directory `SD2TEST` from the card.
 | `emulator/test_commands.py` | DOS commands, listings and files in the EEPROM |
 | `emulator/test_modes.py` | the extension modes `XE0` to `XE5`: the name of a file on the card and on the C64 |
 | `emulator/test_change.py` | changing between directories and disk images, swap lists and what the display shows |
-| `emulator/test_images.py` | every disk image format, M2I and GEOS files |
+| `emulator/test_images.py` | every disk image format, GEOS files and M2I (only with `CONFIG_M2I`) |
 | `emulator/test_multidrive.py` | several devices and drives, `DRIVES.CFG`, dual drives and containers |
 | `emulator/test_robust.py` | full card, write errors, power cuts and damaged commands |
 | `emulator/test_c128.py` | the programs for the C128, followed in the emulator |

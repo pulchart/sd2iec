@@ -33,6 +33,9 @@ CONFIG_HAVE_IEC=y
 # Device has old parallel IEEE 488 bus?
 #CONFIG_HAVE_IEEE=y
 
+# M2I files, replaced by x00 files (XE2)
+#CONFIG_M2I=y
+
 # device has EEPROM filesystem - EEPROM should be at least 4k
 #CONFIG_HAVE_EEPROMFS=y
 
