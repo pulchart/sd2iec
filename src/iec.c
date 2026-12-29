@@ -324,11 +324,10 @@ static uint8_t iec_putc(uint8_t data, const uint8_t with_eoi) {
     fs_send_byte(data); // releases DATA after the last bit
   }
 
-  do {
-    i = iec_debounced();
+  /* DATA first: the computer can set ATN right after it took the byte */
+  while (iec_debounced() & IEC_BIT_DATA)
     if (iec_check_atn())
       return -1;
-  } while (i & IEC_BIT_DATA);
 
   /* More stuff that's not in the original rom:
    *   Wait for 250us or until DATA is high or ATN is low.
