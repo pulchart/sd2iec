@@ -1,6 +1,7 @@
 """Several devices and drives, set up in DRIVES.CFG or with XV."""
 
 import itertools
+import re
 
 from boards import needs, only_on
 from images import D64, D71, D81, DNP, container, dhd
@@ -361,3 +362,86 @@ class Containers(TestCase):
         self.assertEqual(set(dev.directory(8)[1]), set(self.disks[1].files()))
         dev.command(8, "CD:_")
         self.assertIn("1 PART1.D64", dev.directory(8)[1])
+
+
+@needs("MD_LP")
+class Recording(TestCase):
+    """LP devices, they record like a printer."""
+
+    START = b"\0\x05CPRT\x02"
+    HELLO = b"\0\x67HELLO\r\0\xe7"
+
+    def hello(self, dev):
+        dev.write(4, 7, "HELLO\r")
+        dev.close(4, 7)
+
+    def recording(self, dev):
+        dev.run(3000)
+        return dev.load(8, "LOG,S")
+
+    def test_example_of_the_format(self):
+        """The example of doc/lp-format.txt without a clock."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "XV+4:LP=LOG,S"), 0)
+        self.hello(dev)
+        dev.run(10000)
+        dev.write(4, 7, b"\0A\r")
+        dev.close(4, 7)
+        self.assertEqual(self.recording(dev), self.START + self.HELLO +
+                         b"\0\x01\0\x0a" b"\0\x67\0\0A\r\0\xe7")
+
+    def test_open_with_a_name(self):
+        """The name of an OPEN is recorded."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "XV+4:LP=LOG"), 0)
+        dev.open(4, 7, "TEXT")
+        self.hello(dev)
+        self.assertEqual(self.recording(dev), self.START + b"\0\xf7TEXT" + self.HELLO)
+
+    def test_name_in_the_configuration(self):
+        """Capital and small letters in DRIVES.CFG are the same in each XE mode."""
+        for path, mode in itertools.product(("//PRINT/LOG", "//Print/Log", "//print/log"), range(6)):
+            with self.subTest(path=path, mode=mode):
+                dev = self.start({"DRIVES.CFG": config("8:0 = //", "4:LP = %s,S" % path),
+                                  "print/other": ONE})
+                self.assertStatus(dev.command(8, "XE%d" % mode), 3)
+                self.hello(dev)
+                self.assertStatus(dev.command(8, "CD//PRINT"), 0)
+                self.assertEqual(self.recording(dev), self.START + self.HELLO)
+
+    def test_append_after_power_on(self):
+        """The recording goes on in the same file after power on."""
+        dev = self.start({"DRIVES.CFG": config("8:0 = //", "4:LP = //LOG,S")})
+        self.hello(dev)
+        dev.run(3000)
+        dev = self.start()
+        self.hello(dev)
+        self.assertEqual(self.recording(dev), self.START + self.HELLO + b"\0\x03" + self.HELLO)
+
+    def test_drive_and_recording(self):
+        """Load and save while an LP device records."""
+        dev = self.start({"ONE": ONE})
+        self.assertStatus(dev.command(8, "XV+4:LP=LOG"), 0)
+        expected = self.START
+        for i in range(4):
+            line = bytes([65 + i]) * 300
+            dev.write(4, 0, line)
+            expected += b"\0\x60" + line
+            self.assertEqual(dev.load(8, "ONE"), ONE)
+            self.assertStatus(dev.save(8, "TWO%d" % i, TWO), 0)
+        data = re.sub(rb"\x00\x01..", b"", self.recording(dev), flags=re.S)
+        self.assertEqual(data, expected)
+        self.assertEqual(self.card.read("TWO3"), TWO)
+        self.card.check()
+
+    def test_wrong_address_or_path(self):
+        """Errors of XV+ with LP, and an LP device never talks."""
+        dev = self.start({"ONE": ONE})
+        self.assertStatus(dev.command(8, "XV+8:LP=LOG"), 30)
+        self.assertStatus(dev.command(8, "XV+4:LP=//NODIR/LOG"), 39)
+        self.assertStatus(dev.command(8, "XV+4:LP=LOG"), 0)
+        with self.assertRaises(BusError):
+            dev.status(4)
+        self.assertStatus(dev.command(8, "XV-4"), 0)
+        with self.assertRaisesRegex(BusError, "not present"):
+            self.hello(dev)
