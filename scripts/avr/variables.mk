@@ -172,6 +172,9 @@ ARCH_CFLAGS += -flto -flto-partition=one
 # no offsets on the X register, AVR has to emulate them, saves flash
 ARCH_CFLAGS += -mstrict-X
 
+# saves flash, Makefile.main turns it on again for the fast loaders
+ARCH_CFLAGS += -fno-tree-dominator-opts
+
 #---------------- Config ----------------
 ifeq ($(CONFIG_STACK_TRACKING),y)
   ARCH_CFLAGS += -finstrument-functions
