@@ -1244,8 +1244,8 @@ partitions with their names from the table, and the system partition.
 
 LP devices
 ----------
-With CONFIG_MD_LP=y (in addition to CONFIG_MULTIDRIVE=y; none of the
-configs/config-* files enables it) an address can be an LP device: like
+With CONFIG_MD_LP=y (in addition to CONFIG_MULTIDRIVE=y; on in all
+release builds except cbmSDmini) an address can be an LP device: like
 a printer or a plotter it only listens, and everything sent to it is
 appended to a file on the card. What a printer would have made of it is
 up to a program on a computer that knows that printer: sd2iec only

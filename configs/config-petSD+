@@ -114,3 +114,6 @@ CONFIG_CMD_DUPLICATE=y
 # Several device addresses and drives, set up in DRIVES.CFG or with XV
 CONFIG_MULTIDRIVE=y
 CONFIG_MAX_VOLUMES=2
+
+# LP devices, an address records like a printer
+CONFIG_MD_LP=y

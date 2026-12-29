@@ -234,7 +234,7 @@ RL is a tech preview: only the plain RAMLink layout is recognized, RLXL images a
 
 ### LP devices
 
-With `CONFIG_MD_LP` (needs `CONFIG_MULTIDRIVE`) an address can be an LP device: like a printer or plotter it only listens, everything sent to it is appended to a file on the card. sd2iec only records the bus, a program on a computer that knows the printer can turn it into a picture or text. `4:LP = //PRINT/LOG,S` in `DRIVES.CFG` or `XV+4:LP=//PRINT/LOG,S`. The file is created or appended to and follows the `XE` mode. Capital and small letters of its name are the same in `DRIVES.CFG`. A `00` byte starts an event: `00 00` a data byte 0, `00 01 hh ll` a pause in seconds, `00 02 y m d h n s` date and time (with a clock), `00 03` reopened, `00 05 C P R T v` start of a new file, `00 60+n` LISTEN with secondary address n, `00 70` LISTEN without secondary address, `00 e0+n` CLOSE, `00 f0+n` OPEN and its name; every LISTEN and CLOSE writes its code (format version 2). Two seconds after the last byte the data is written to the card. IEC only, on the IEEE-488 bus an LP address is ignored. Details in `README`.
+With `CONFIG_MD_LP` (needs `CONFIG_MULTIDRIVE`, see [Builds](#builds)) an address can be an LP device: like a printer or plotter it only listens, everything sent to it is appended to a file on the card. sd2iec only records the bus, a program on a computer that knows the printer can turn it into a picture or text. `4:LP = //PRINT/LOG,S` in `DRIVES.CFG` or `XV+4:LP=//PRINT/LOG,S`. The file is created or appended to and follows the `XE` mode. Capital and small letters of its name are the same in `DRIVES.CFG`. A `00` byte starts an event: `00 00` a data byte 0, `00 01 hh ll` a pause in seconds, `00 02 y m d h n s` date and time (with a clock), `00 03` reopened, `00 05 C P R T v` start of a new file, `00 60+n` LISTEN with secondary address n, `00 70` LISTEN without secondary address, `00 e0+n` CLOSE, `00 f0+n` OPEN and its name; every LISTEN and CLOSE writes its code (format version 2). Two seconds after the last byte the data is written to the card. IEC only, on the IEEE-488 bus an LP address is ignored. Details in `README`.
 
 ### Drive identity
 
@@ -269,32 +269,33 @@ Hold NEXT while powering on to skip the settings saved in the EEPROM. The firmwa
 
 The builds are for the ATmega1284P (128 KB flash), `uIEC` and `uIEC3` for the ATmega1281.
 
-Options of the release builds:
+Every release build has `CONFIG_D67`, `CONFIG_D64_VALIDATE`, `CONFIG_MD_IDENT`, `CONFIG_CMD_DUPLICATE`, `CONFIG_MULTIDRIVE` and `CONFIG_XE5`. The rest depends on the board:
 
-| Build | Base | Drives | Containers | CVT | FAT partitions | P00 cache (bytes) |
-|---|---|---|---|---|---|---|
-| `uIEC` | yes | 11 | yes | - | 8 | - |
-| `uIEC3` | yes | 16 | yes | yes | 20 | - |
-| `larsp` | yes | 8 | yes | yes | 4 | 8160 |
-| `plus` | yes | 8 | yes | yes | 4 | 8160 |
-| `sw1` | yes | 8 | yes | yes | 4 | 8160 |
-| `sw2` | yes | 8 | yes | yes | 4 | 8160 |
-| `evo2` | yes | 8 | yes | yes | 4 | 8160 |
-| `larsp-lcd` | yes | 8 | yes | yes | 4 | 8160 |
-| `evo2-lcd` | yes | 8 | yes | yes | 4 | 8160 |
-| `larsp-oled` | yes | 8 | yes | yes | 4 | 8160 |
-| `evo2-oled` | yes | 8 | yes, no DHD | yes | 4 | 8160 |
-| `petSD+` | yes | 8 | - | - | 2 | 2000 |
-| `cbmSDmini` | yes | 8 | yes | - | 2 | 2820 |
+| Build | Drives | Containers | DHD | CVT | LP | XEB | FAT partitions | P00 cache (bytes) | Display | Clock |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `uIEC` | 11 | yes | yes | - | yes | yes | 8 | - | I2C | software |
+| `uIEC3` | 16 | yes | yes | yes | yes | yes | 20 | - | - | software |
+| `larsp` | 8 | yes | yes | yes | yes | yes | 4 | 8160 | I2C | DS1307, DS3231, PCF8583 |
+| `plus` | 8 | yes | yes | yes | yes | - | 4 | 8160 | - | DS1307, DS3231 |
+| `sw1` | 8 | yes | yes | yes | yes | yes | 4 | 8160 | - | - |
+| `sw2` | 8 | yes | yes | yes | yes | yes | 4 | 8160 | I2C | DS1307, DS3231, PCF8583 |
+| `evo2` | 8 | yes | yes | yes | yes | - | 4 | 8160 | - | DS1307, DS3231 |
+| `larsp-lcd` | 8 | yes | yes | yes | yes | - | 4 | 8160 | LCD | - |
+| `evo2-lcd` | 8 | yes | yes | yes | yes | - | 4 | 8160 | LCD | DS1307, DS3231 |
+| `larsp-oled` | 8 | yes | yes | yes | yes | - | 4 | 8160 | OLED | - |
+| `evo2-oled` | 8 | yes | - | yes | yes | - | 4 | 8160 | OLED | DS1307, DS3231 |
+| `petSD+` | 8 | - | - | - | yes | - | 2 | 2000 | on-board | DS1307, DS3231, PCF8583 |
+| `cbmSDmini` | 8 | yes | yes | - | - | - | 2 | 2820 | on-board | - |
 
-- Base: `CONFIG_D67`, `CONFIG_D64_VALIDATE`, `CONFIG_MD_IDENT` and `CONFIG_CMD_DUPLICATE`
-- Drives: `CONFIG_MULTIDRIVE`, the number is the most drives of all devices together, see [Multiple drives](#multiple-drives)
-- Containers: `CONFIG_MD_CONTAINERS`, with `CONFIG_MD_DHD` for DHD images except in `evo2-oled`, see [Container images](#container-images)
+- Drives: the most drives of all devices together, see [Multiple drives](#multiple-drives)
+- Containers: `CONFIG_MD_CONTAINERS`, and DHD: `CONFIG_MD_DHD` for DHD images, see [Container images](#container-images)
 - CVT: `CONFIG_CVT`, see [GEOS files and CVT](#geos-files-and-cvt)
+- LP: `CONFIG_MD_LP`, see [LP devices](#lp-devices)
+- XEB: `CONFIG_XEB`, see [Converting between extension modes](#converting-between-extension-modes)
 
-A `-` under Containers or CVT means that the flash is too small for it together with the other options. To use it anyway, turn another option off in the config and build the firmware yourself. `evo2-oled` has no room for `CONFIG_MD_DHD`. `CONFIG_MD_LP` and `CONFIG_CMD_LOG` are off in all release builds.
+A `-` under Containers, DHD, CVT or LP means that the flash or RAM is too small for it together with the other options. To use it anyway, turn another option off in the config and build the firmware yourself. `CONFIG_M2I` and `CONFIG_CMD_LOG` are off in all builds.
 
-`CONFIG_XEB` is on in the configs `uIEC`, `uIEC3`, `larsp`, `sw1`, `sw2`, `petSD`, `XS-1541`, `arm2iec1`, `mbed` and `example`. `ET` and `EC` are in every build.
+`CONFIG_XEB` is also on in the configs `petSD`, `XS-1541`, `arm2iec1`, `mbed` and `example`. `ET` and `EC` are in every build.
 
 The boards `petSD+` and `cbmSD-mini` have an ATmega1284P that runs at 8 MHz on the IEC bus and at 16 MHz on the IEEE-488 bus. A menu on the on-board display selects the bus, the device address, the disk image and the settings. All fastloaders are built except the burst and parallel ones, which need an SRQ interrupt and a parallel port these boards do not have. A long key press leaves a running loader.
 
