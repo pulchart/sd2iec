@@ -36,7 +36,17 @@
 450 t$="save again is refused":k=(e=63):gosub 800
 460 print#15,"s:new":gosub 900
 470 t$="scratch new,8":k=(e=1):gosub 800
-500 print#15,"xv-":gosub 900:close 15:x=0
+480 print#15,"cd//sd2test":gosub 900:print#15,"s:log":gosub 900
+481 print#15,"xv+11:lp=//sd2test/log,s":gosub 900
+482 if e=30 then print "skip lp device, not in this build":goto 500
+483 t$="lp device 11":k=(e=0):gosub 800
+484 if e then 500
+485 open 4,11,7:print#4,"hello":close 4:sleep 4
+486 l$="":open 2,8,2,"log,s,r":do:get#2,c$:l$=l$+c$:loop until st:close 2
+487 k=(left$(l$,6)=chr$(5)+"cprt"+chr$(2))
+488 k=k and (right$(l$,7)="hello"+chr$(13)+chr$(231))
+489 t$="lp device records":gosub 800
+500 print#15,"xv-":gosub 900:print#15,"s//sd2test/:log":gosub 900:close 15:x=0
 510 print:if f=0 then print "all ok":end
 520 print f;"failed":end
 700 k=-1:for i=0 to 2047 step 3
