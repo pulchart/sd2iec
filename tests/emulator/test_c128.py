@@ -32,14 +32,17 @@ class C128(TestCase):
                 continue
             with self.subTest(line=number):
                 for statement in re.findall(r'(?:"[^"]*"|[^:"])+', text):
-                    if match := re.match(r"if (e=63|e|c) then (.*)", statement):
-                        if not {"e=63": self.error == 63, "e": self.error,
+                    if match := re.match(r"if (e=63|e=30|e|c) then (.*)", statement):
+                        if not {"e=63": self.error == 63, "e=30": self.error == 30, "e": self.error,
                                 "c": self.created}[match[1]]:
                             break
                         statement = match[2]
                         if statement.isdigit():
                             self.run_lines(int(statement))
                             return
+                    if match := re.match(r"goto (\d+)", statement):
+                        self.run_lines(int(match[1]))
+                        return
                     if statement in ("return", "end"):
                         return
                     self.run_statement(statement)
@@ -47,13 +50,27 @@ class C128(TestCase):
     def run_statement(self, text):
         """Only what the programs do with the device, the rest is ignored."""
         if match := re.match(r"open (\d+),(\d+),15", text):
-            self.channels[match[1]] = int(match[2])
+            self.channels[match[1]] = int(match[2]), 15
+        elif match := re.match(r'open (\d+),(\d+),(\d+)(?:,"(.*)")?', text):
+            self.channels[match[1]] = int(match[2]), int(match[3])
+            if match[4]:
+                self.dev.open(*self.channels[match[1]], match[4].upper())
         elif match := re.match(r"print#(\d+),(.*)", text):
             parts = re.findall(r'"([^"]*)"|chr\$\((\d+)\)', match[2])
-            self.dev.write(self.channels[match[1]], 15,
+            self.dev.write(*self.channels[match[1]],
                            "".join(chr(int(n)) if n else s.upper() for s, n in parts) + "\r")
         elif match := re.match(r"input#(\d+)", text):
-            self.error = int(self.dev.status(self.channels[match[1]]).split(",")[0])
+            self.error = int(self.dev.status(self.channels[match[1]][0]).split(",")[0])
+        elif match := re.match(r"get#(\d+)", text):
+            self.text = self.dev.read(*self.channels[match[1]])
+        elif text.startswith("k=(left$(l$"):
+            self.assertRegex(self.text, rb"(?s)^\0\x05CPRT\x02.*\0\x67HELLO\r\0\xe7$")
+        elif match := re.match(r"close (\d+)", text):
+            dev, channel = self.channels[match[1]]
+            if channel != 15:
+                self.dev.close(dev, channel)
+        elif match := re.match(r"sleep (\d+)", text):
+            self.dev.run(int(match[1]) * 1000)
         elif match := re.match(r'load"(.*)",(\d+),1|bload"(.*)",u(\d+)', text):
             self.memory = self.dev.load(int(match[2] or match[4]),
                                         (match[1] or match[3]).upper())[2:]

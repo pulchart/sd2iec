@@ -42,7 +42,7 @@ The tests read and write sectors with the fast loaders of GEOS and Wheels, follo
 
 ## Test on a C128
 
-The sd2iec must have address 8, and no other device may have address 9 or 10. With a JiffyDOS ROM in the computer the programs use JiffyDOS for all transfers, and `@CD//SD2TEST` can be typed instead of the `OPEN` line.
+The sd2iec must have address 8, and no other device may have address 9, 10 or 11. With a JiffyDOS ROM in the computer the programs use JiffyDOS for all transfers, and `@CD//SD2TEST` can be typed instead of the `OPEN` line.
 
 ### 1. Prepare the card on the PC
 
