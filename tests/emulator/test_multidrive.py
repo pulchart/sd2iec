@@ -106,6 +106,7 @@ class Drives(TestCase):
                                   "SUB/TWO.D64": disk("DISK2", TWO=TWO)})
                 self.assertEqual(dev.directory(9)[0], "DISK2")
 
+    @needs("M2I")
     def test_m2i_in_a_directory(self):
         """Load from an M2I while another device uses the card."""
         m2i = b"M2I DISK        \r\n" + b"P:TWO.PRG     :SECOND          \r\n"

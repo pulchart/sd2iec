@@ -25,10 +25,10 @@ FIXME: sprinkle mentions of IEEE488 where appropiate
 
 Deprecation notices
 ===================
-The following feature(s) will be removed in the next release:
 - M2I support
-   M2I support has been redundant since the introduction of transparent
-   P00 support. To continue to use your M2I-format software, convert
+   M2I support is off in all builds, it can be turned on with CONFIG_M2I=y.
+   It has been redundant since the introduction of transparent P00
+   support. To continue to use your M2I-format software, convert
    your files to P00 format (e.g. with m2itopc64.c) and set your device
    to extension mode 2 (XE2).
 
@@ -540,8 +540,8 @@ Supported commands:
              ends in .PRG, .SEQ, .USR or .REL gets an empty "{}" appended.
 
              For compatibility with existing programs that write D64 files,
-             PRG files that have D64, D41, D71, D81, DNP or M2I as an extension
-             will always be written without an x00 header and without
+             PRG files that have D64, D41, D71, D81 or DNP (with CONFIG_M2I also
+             M2I) as an extension will always be written without an x00 header and without
              any additional PRG file extension.
 
   - XE+/XE-  Enable/disable extension hiding. If enabled, files in FAT with
@@ -1693,10 +1693,11 @@ of this document.
 
 M2I files:
 ==========
-NOTICE: Support for M2I files will be removed in the next release, see
-        the deprecation notices at the top of this file for advice.
+NOTICE: This needs a firmware built with CONFIG_M2I=y, no config enables
+        it. See the deprecation notices at the top of this file for
+        advice.
 
-M2I files are fully supported. sd2iec supports SEQ and USR files in this
+With CONFIG_M2I sd2iec supports SEQ and USR files in this
 format in addition to PRG and DEL which were already implemented in MMC2IEC.
 For compatibility reasons the file type is not checked when opening files.
 Inside an M2I file the files are always shown as 0 (DEL) or 1 blocks
