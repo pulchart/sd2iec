@@ -136,12 +136,11 @@ uint8_t dolphin_putc(uint8_t data, uint8_t with_eoi) {
   set_clock(0);
 
   /* wait until DATA is low */
-  do { // A89A
-    bus = iec_bus_read();
+  while (iec_bus_read() & IEC_BIT_DATA) { // A89A
     delay_us(2);
     if (iec_check_atn())
       return -1;
-  } while (bus & IEC_BIT_DATA);
+  }
 
   return 0;
 }

@@ -57,6 +57,17 @@ class Commands(TestCase):
         dev.close(8, 2)
         self.assertEqual(self.card.read("TWO"), DATA)
 
+    @each(1, 37)
+    def test_read_in_parts(self, size):
+        """Read a file in parts of {} bytes, no byte is lost or sent twice."""
+        dev = self.start({"ONE": DATA})
+        dev.open(8, 2, "ONE,P,R")
+        data = b""
+        while len(data) < len(DATA):
+            data += dev.read(8, 2, min(size, len(DATA) - len(data)))
+        dev.close(8, 2)
+        self.assertEqual(data, DATA)
+
     def test_position(self):
         """P sets the position in a normal file."""
         dev = self.start({"ONE": DATA})
