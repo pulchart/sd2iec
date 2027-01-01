@@ -179,6 +179,7 @@ ARCH_CFLAGS += $(SIZE_OPTS:%=-fno-%)
 # these save flash too, Makefile.main uses them for the files that are not in TIMING_SRC
 SIZE_CFLAGS  = -fconserve-stack -finline-small-functions -frename-registers
 SIZE_CFLAGS += -fno-tree-fre -fno-tree-sink --param max-crossjump-edges=1000
+SIZE_CFLAGS += -fira-algorithm=priority
 
 # files with waits, interrupts or transfers on a bus, in addition to the fast loaders
 TIMING_SRC  = fastloader.c iec.c ieee.c ieee-nils.c main.c sdcard.c timer.c lcd.c led.c diagnose.c
