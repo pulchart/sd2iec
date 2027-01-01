@@ -316,6 +316,24 @@ all: build
 # include architecture-dependent rules
 include scripts/$(CONFIG_ARCH)/targets.mk
 
+# The boot loader, it shares the card driver with the firmware and starts behind it
+ifeq ($(CONFIG_ARCH),avr)
+BOOTOBJ := $(patsubst %,$(OBJDIR)/src/%.o,avr/bootloader avr/arch-timer avr/spi avr/crc7asm diskio sdcard)
+bootloader: $(TARGET)-bootloader.hex $(TARGET)-bootloader.bin
+	$(Q)$(SIZE) $(TARGET)-bootloader.elf
+
+$(OBJDIR)/src/avr/bootloader.o: version.mk
+$(OBJDIR)/src/avr/bootloader.o: CDEFS += -DBINARY_LENGTH=$(BINARY_LENGTH)UL -DBOOTLOADER_VERSION=\"$(BOOTLOADER_VERSION)\"
+$(OBJDIR)/src/avr/bootloader.o: ARCH_CFLAGS += -fira-algorithm=priority
+$(TARGET)-bootloader.elf: $(BOOTOBJ)
+	$(E) "  LINK   $@"
+	$(Q)$(CC) $(ALL_CFLAGS) -fno-jump-tables -nostartfiles $^ --output $@ $(ARCH_LDFLAGS) -Wl,--gc-sections,--relax \
+	  -Wl,--section-start=.text=$(BINARY_LENGTH) -Wl,-u,boot_version \
+	  -Wl,--section-start=.boot_version=$(shell printf '0x%x' $$(($(BINARY_LENGTH) + 4096 - 16))) -Wl,-Map=$(TARGET)-bootloader.map
+$(TARGET)-bootloader.bin: $(TARGET)-bootloader.elf
+	$(Q)$(OBJCOPY) -O binary -R .eeprom $< $@
+endif
+
 build: elf bin hex
 	$(E) "  SIZE   $(TARGET).elf"
 	$(Q)$(ELFSIZE)|grep -v debug
@@ -430,7 +448,7 @@ clean:
 	$(Q)$(REMOVE) $(TARGET).map
 	$(Q)$(REMOVE) $(TARGET).sym
 	$(Q)$(REMOVE) $(TARGET).lss
-	$(Q)$(REMOVE) $(OBJ)
+	$(Q)$(REMOVE) $(OBJ) $(BOOTOBJ) $(TARGET)-bootloader.*
 	$(Q)$(REMOVE) $(OBJDIR)/autoconf.h
 	$(Q)$(REMOVE) $(OBJDIR)/make.inc
 	$(Q)$(REMOVE) $(OBJDIR)/asmconfig.h

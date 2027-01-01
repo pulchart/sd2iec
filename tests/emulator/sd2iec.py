@@ -107,9 +107,10 @@ class Device:
     """The sd2iec and the computer. The time stands still between two calls."""
 
     def __init__(self, card, eeprom, board, fail=(0,), bad_sector=0, card_present=True,
-                 clock=None):
+                 clock=None, flash=None, wait=6000):
         self.process = subprocess.Popen(
-            [EMULATOR, *(["-plus"] if board == "plus" else []), FIRMWARE % board, card.path, eeprom] +
+            [EMULATOR, *(["-plus"] if board == "plus" else []), *(["-boot"] if flash else []),
+             flash or FIRMWARE % board, card.path, eeprom] +
             ([COVERAGE] if COVERAGE and board == BOARD else []),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
         self.transfers = 0
@@ -119,7 +120,7 @@ class Device:
             self._do("card 0")
         if clock:
             self._do("rtc " + clock.hex())
-        self.run(6000)
+        self.run(wait)
 
     def close_power(self):
         self.process.stdin.close()
@@ -140,6 +141,18 @@ class Device:
 
     def run(self, ms):
         self._do("run %d" % ms)
+
+    def seconds(self):
+        """Return the time since the power is on, the clock of the boards without -plus."""
+        return int.from_bytes(self._do("cycles"), "little") / 8e6
+
+    def bad_page(self, page, times):
+        """Programming a page of the flash fails some times."""
+        self._do("badpage %d %d" % (page, times))
+
+    def pages(self):
+        """Return how many pages of the flash the boot loader has programmed since the start."""
+        return int.from_bytes(self._do("pages"), "little")
 
     def press(self, mask, ms=200):
         """Hold buttons: 1 NEXT, 2 PREV."""
@@ -358,18 +371,21 @@ class TestCase(unittest.TestCase):
         with open(self.card.path, "wb") as f:
             f.write(image)
 
+    def new_card(self, name, files):
+        return Card(os.path.join(self.directory, name), files, self.MEGABYTES, self.FAT)
+
     def start(self, files=None, board=BOARD, **options):
         """Power on, with a new card if files are given: {name: content}.
 
         Options: fail=(reads, after) as for fail_card, bad_sector as for that, card_present=False,
-        clock=registers of a PCF8583.
+        clock=registers of a PCF8583, flash=file with the whole flash to start the boot loader in it,
+        wait=milliseconds to run.
         """
         self.power_off()
         if board != BOARD and not os.path.exists(FIRMWARE % board):
             self.skipTest("there is no firmware for " + board)
         if files is not None:
-            self.card = Card(os.path.join(self.directory, "card.img"), files,
-                             self.MEGABYTES, self.FAT)
+            self.card = self.new_card("card.img", files)
         self.device = Device(self.card, self.eeprom, board, **options)
         return self.device
 

@@ -17,7 +17,10 @@
    on the IEC bus. The time stands still between two commands. With -plus it is
    a plus build at 16 MHz, without a display and with the fast serial bus.
 
-   Usage: emu [-plus] firmware.bin card.img eeprom.bin [coverage.bin]
+   Usage: emu [-plus] [-boot] firmware.bin card.img eeprom.bin [coverage.bin]
+
+   With -boot the first file is the whole flash with a boot loader. The CPU starts
+   there, and what it programs is written to the file, page by page.
 
    coverage.bin has a byte for each word of the flash, it is set to 1 when
    the instruction there is executed.
@@ -40,6 +43,9 @@
      rtc <hex>            connect a PCF8583 with these registers, without data it
                           answers them. The clock does not run.
      rtcfail <n>          the clock does not answer the n-th time it is addressed
+     badpage <page> <n>   programming this page of the flash fails n times
+     pages                how many pages of the flash were programmed, 4 bytes
+     cycles               clock cycles since the start, 8 bytes
      lcd                  display on flag, 2 lines of 20 characters
      listen <dev> <sa> <hex>   LISTEN, secondary address, data with EOI
      talk <dev> <sa> <max>     TALK, secondary address, read until EOI
@@ -71,6 +77,9 @@
 
 #define US(n)       ((n) * mhz)
 #define FLASH_SIZE  0x20000
+#define BOOT_START  0x1f000             /* boot loader of 4 KB, the BOOTSZ fuses */
+#define NRWW_START  0x1e000             /* the CPU stops while this part is programmed */
+#define PAGE_SIZE   256
 #define EEPROM_SIZE 4096
 #define RAMEND      0x40ff
 
@@ -80,8 +89,8 @@ enum {
   PINC, DDRC, PORTC, PIND, DDRD, PORTD,
   TIFR1 = 0x36, TIFR2 = 0x37, PCIFR = 0x3b, EIFR = 0x3c, EIMSK = 0x3d,
   EECR = 0x3f, EEDR = 0x40, EEARL = 0x41, EEARH = 0x42,
-  SPCR = 0x4c, SPSR = 0x4d, SPDR = 0x4e,
-  RAMPZ = 0x5b, SPL = 0x5d, SREG = 0x5f,
+  SPCR = 0x4c, SPSR = 0x4d, SPDR = 0x4e, MCUSR = 0x54, SPMCSR = 0x57,
+  RAMPZ = 0x5b, SPL = 0x5d, SREG = 0x5f, WDTCSR = 0x60,
   PCICR = 0x68, EICRA = 0x69, PCMSK2 = 0x6d, TIMSK1 = 0x6f,
   TCNT1H = 0x85, OCR1AL = 0x88, OCR1AH = 0x89,
   TCCR2B = 0xb1, TCNT2 = 0xb2, UCSR0A = 0xc0
@@ -93,11 +102,16 @@ enum { C = 1, Z = 2, N = 4, V = 8, S = 16, H = 32, T = 64, I = 128 };
 /* IEC lines, the first three are on port C. SRQ is the clock of the fast serial mode */
 enum { ATN = 1, DATA = 2, CLK = 4, LINES = 7, SRQ = 8 };
 
-static uint8_t  flash[FLASH_SIZE];
+static uint8_t  *flash;
 static uint8_t  mem[0x10000];           /* registers, I/O and RAM */
 static uint8_t  *eeprom;
 static uint32_t pc;                     /* in words */
 static uint64_t cycles;
+static int      boot;                   /* the CPU starts in the boot loader */
+static uint8_t  page[PAGE_SIZE];        /* page buffer of SPM */
+static uint32_t pages_programmed;
+static unsigned bad_page, bad_page_times;
+static uint64_t spm_armed, spm_done, watchdog;
 
 /* The board is a LarsP or evo2, or a plus: 16 MHz, IEC on port D, SRQ on PB2, */
 /* SS on PC7, card detect on PC6, buttons on PC2 and PC3, no display           */
@@ -296,7 +310,8 @@ static void sd_command(void) {
   sd_answerlen = sd_answerpos = 0;
   sd_put(0xff);
 
-  if ((crc7(sd_cmd, 5) << 1 | 1) != sd_cmd[5])
+  /* An old boot loader never switches the check on, then only CMD0 and CMD8 need it */
+  if ((crc7(sd_cmd, 5) << 1 | 1) != sd_cmd[5] && (!boot || sd_cmd[0] == 0x40 || sd_cmd[0] == 0x48))
     die("wrong CRC of SD command %d", sd_cmd[0] & 63);
 
   if (card_mute) {
@@ -549,6 +564,63 @@ static void card_changed(void) {
   card_new = 1;
 }
 
+/* The watchdog, its time is 16 ms and more */
+static void watchdog_restart(void) {
+  uint8_t val = mem[WDTCSR];
+
+  watchdog = val & 8 ? cycles + (US(16000) << ((val & 7) | (val >> 2 & 8))) : 0;
+}
+
+static void spm(uint16_t data, uint16_t z) {
+  uint32_t addr = (mem[RAMPZ] & 1) << 16 | z, i;
+  uint8_t  mode = mem[SPMCSR] & 0x3f;
+
+  if (pc * 2 <= BOOT_START || cycles > spm_armed || cycles < spm_done)
+    die("spm");
+  switch (mode) {
+  case 0x01:                            /* fill the buffer */
+    page[addr & (PAGE_SIZE - 2)]       &= data;
+    page[(addr & (PAGE_SIZE - 2)) + 1] &= data >> 8;
+    mem[SPMCSR] &= ~1;
+    return;
+  case 0x03:                            /* erase, write */
+  case 0x05:
+    addr &= ~(PAGE_SIZE - 1);
+    if (addr >= BOOT_START)
+      die("the boot loader overwrites itself");
+    for (i = 0; i < PAGE_SIZE; i++)
+      flash[addr + i] = mode == 3 ? 0xff : flash[addr + i] & page[i];
+    if (mode == 5 && addr == bad_page * PAGE_SIZE && bad_page_times) {
+      bad_page_times--;
+      for (i = PAGE_SIZE - 1; i && flash[addr + i] == 0xff; i--) ;
+      flash[addr + i] = 0xff;
+    }
+    if (mode == 5) {
+      memset(page, 0xff, sizeof(page));
+      pages_programmed++;
+    }
+    if (addr >= NRWW_START) {
+      cycles += US(4000);
+      mem[SPMCSR] = 0;
+    } else {
+      spm_done = cycles + US(4000);
+      mem[SPMCSR] = 0x40;
+    }
+    return;
+  case 0x11:                            /* the flash can be read again */
+    memset(page, 0xff, sizeof(page));
+    mem[SPMCSR] = 0;
+    return;
+  }
+  die("spm mode %02x", mode);
+}
+
+static uint8_t read_flash(uint32_t addr) {
+  if (addr < NRWW_START && mem[SPMCSR] & 0x40)
+    die("read of the flash at %05x while it is programmed", addr);
+  return flash[addr];
+}
+
 static uint8_t read_mem(uint16_t addr) {
   uint8_t val;
 
@@ -602,6 +674,9 @@ static uint8_t read_mem(uint16_t addr) {
       val = mem[TIFR2] |= 1;
     return val;
 
+  case SPMCSR:
+    return val | (cycles < spm_done);
+
   case EECR:
     return val | (cycles < eeprom_done ? 2 : 0);
 
@@ -627,6 +702,23 @@ static void write_mem(uint16_t addr, uint8_t val) {
   }
 
   switch (addr) {
+  case SPMCSR:
+    mem[addr] = (mem[addr] & 0x40) | (val & 0xbf);
+    spm_armed = cycles + 4;
+    break;
+
+  case MCUSR:                           /* only 0 can be written */
+    mem[addr] &= val;
+    break;
+
+  case WDTCSR:                          /* always on after its reset */
+    mem[addr] = val & 0x2f;
+    if (mem[MCUSR] & 8)
+      mem[addr] |= 8;
+    if ((val & 0x18) != 0x18)
+      watchdog_restart();
+    break;
+
   case SREG:                            /* like sei, gcc needs it to change SP */
     if (val & ~mem[SREG] & I)
       irq_delay = 1;
@@ -774,7 +866,7 @@ static uint8_t pop(void) {
 }
 
 static void jump(uint32_t target) {
-  if (!target)
+  if (!target && pc < BOOT_START / 2)
     die("jump to the reset vector");
   pc = target;
 }
@@ -794,7 +886,7 @@ static void ret(void) {
 static uint16_t opcode(uint32_t addr) {
   if (addr >= FLASH_SIZE / 2)
     die("behind the flash");
-  return flash[addr * 2] | flash[addr * 2 + 1] << 8;
+  return read_flash(addr * 2) | read_flash(addr * 2 + 1) << 8;
 }
 
 static void skip(void) {
@@ -890,7 +982,7 @@ static int op_memory(uint16_t op) {
     z = reg16(30);
     if (mode & 2)
       z |= (mem[RAMPZ] & 1) << 16;
-    mem[d] = flash[z];
+    mem[d] = read_flash(z);
     if (mode & 1) {
       set_reg16(30, ++z);
       if (mode & 2)
@@ -931,13 +1023,17 @@ static int op_single(uint16_t op) {
     sleeping = 1;
     return 1;
   case 0x95a8:                          /* wdr */
+    watchdog_restart();
+    return 1;
+  case 0x95e8:                          /* spm */
+    spm(reg16(0), reg16(30));
     return 1;
   case 0x95c8:                          /* lpm r0 */
-    mem[0]  = flash[reg16(30)];
+    mem[0]  = read_flash(reg16(30));
     cycles += 2;
     return 1;
   case 0x95d8:                          /* elpm r0 */
-    mem[0]  = flash[(mem[RAMPZ] & 1) << 16 | reg16(30)];
+    mem[0]  = read_flash((mem[RAMPZ] & 1) << 16 | reg16(30));
     cycles += 2;
     return 1;
   case 0x9409:                          /* ijmp */
@@ -1573,6 +1669,13 @@ static void host_main(void) {
       card_writes     = a;
       card_write_mode = b;
     } else if (sscanf(line, "rtcfail %u", &rtc_fail) == 1) {
+    } else if (sscanf(line, "badpage %u %u", &bad_page, &bad_page_times) == 2) {
+    } else if (!strncmp(line, "pages", 5)) {
+      memcpy(data, &pages_programmed, sizeof(pages_programmed));
+      len = sizeof(pages_programmed);
+    } else if (!strncmp(line, "cycles", 6)) {
+      memcpy(data, &cycles, sizeof(cycles));
+      len = sizeof(cycles);
     } else if (!strncmp(line, "rtc", 3)) {
       if (sscanf(line, "rtc %s", hex) == 1) {
         rtc_connected = 1;
@@ -1614,7 +1717,25 @@ static void host_main(void) {
 static uint8_t coverage_off[FLASH_SIZE / 2];
 static uint8_t *coverage = coverage_off;
 
+/* The watchdog resets the chip, the RAM stays */
+static void watchdog_reset(void) {
+  uint8_t old = iec_lines();
+
+  memset(mem, 0, 0x100);
+  mem[MCUSR]  = 8;
+  mem[WDTCSR] = 8;
+  watchdog_restart();
+  set_reg16(SPL, RAMEND);
+  timer1_next = timer2_overflow = spm_done = 0;
+  spi_active  = sleeping = 0;
+  sd_deselect();
+  iec_changed(old);
+  pc = boot ? BOOT_START / 2 : 0;
+}
+
 static void step(void) {
+  if (watchdog && cycles >= watchdog)
+    watchdog_reset();
   if (timer1_next && cycles >= timer1_next) {
     mem[TIFR1]  |= 1 << 1;
     timer1_next += timer1_period();
@@ -1665,7 +1786,7 @@ static uint8_t *map_file(const char *name, uint64_t *size) {
 
 int main(int argc, char **argv) {
   static char stack[0x40000];
-  uint64_t eeprom_size, coverage_size;
+  uint64_t eeprom_size, coverage_size, flash_size;
   FILE    *f;
 
   if (argc > 1 && !strcmp(argv[1], "-plus")) {
@@ -1674,15 +1795,33 @@ int main(int argc, char **argv) {
     argv++;
     argc--;
   }
+  if (argc > 1 && !strcmp(argv[1], "-boot")) {
+    boot = 1;
+    argv++;
+    argc--;
+  }
   if (argc < 4 || argc > 5 || !(f = fopen(argv[1], "rb"))) {
-    fprintf(stderr, "usage: %s [-plus] firmware.bin card.img eeprom.bin [coverage.bin]\n", argv[0]);
+    fprintf(stderr, "usage: %s [-plus] [-boot] firmware.bin card.img eeprom.bin [coverage.bin]\n", argv[0]);
     return 1;
   }
-  memset(flash, 0xff, sizeof(flash));
-  if (!fread(flash, 1, sizeof(flash), f)) {
-    fprintf(stderr, "%s is empty\n", argv[1]);
-    return 1;
+  if (boot) {
+    flash = map_file(argv[1], &flash_size);
+    if (flash_size != FLASH_SIZE) {
+      fprintf(stderr, "%s must have %d bytes\n", argv[1], FLASH_SIZE);
+      return 1;
+    }
+    pc = BOOT_START / 2;
+  } else {
+    static uint8_t firmware[FLASH_SIZE];
+
+    flash = firmware;
+    memset(flash, 0xff, FLASH_SIZE);
+    if (!fread(flash, 1, FLASH_SIZE, f)) {
+      fprintf(stderr, "%s is empty\n", argv[1]);
+      return 1;
+    }
   }
+  memset(page, 0xff, sizeof(page));
   fclose(f);
   card   = map_file(argv[2], &card_size);
   eeprom = map_file(argv[3], &eeprom_size);

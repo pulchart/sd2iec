@@ -289,7 +289,9 @@ The boards `petSD+` and `cbmSD-mini` have an ATmega1284P that runs at 8 MHz on t
 
 ## Programming
 
-ATmega1284P with a USBasp programmer, `larsp-oled` as the example. Fuses (from `scripts/avr/variables.mk`): efuse 0xFD, hfuse 0xD2, lfuse 0xE7. Check them with:
+ATmega1284P with a USBasp programmer, `larsp-oled` as the example. `uIEC` and `uIEC3` need `-p m1281`.
+
+The fuses depend on the board, see its documentation, [scripts/avr/variables.mk](scripts/avr/variables.mk) and the [configs](configs). Read them from the chip with:
 
 ```
 avrdude -c usbasp -P usb -p m1284p \
@@ -319,43 +321,63 @@ avrdude -c usbasp -P usb -p m1284p \
 
 ### With bootloader
 
-1. Program the bootloader once, together with the fuses. `make dist-bootloader` downloads it from [sd2iec.de](https://sd2iec.de/bootloader/) into `dist/`. It exists for larsp, sw1 and sw2.
+This repository includes its own bootloader for the AVR boards, `make dist` builds it next to the firmware. It takes the firmware from cards with FAT16, FAT32 and exFAT. The card can have primary partitions in an MBR or no partitions. Logical partitions and GPT are not supported. All larsp and evo2 boards share one file, with and without a display. The other boards have their own.
+
+1. Program the bootloader once, together with the fuses:
 
 ```
 avrdude -c usbasp -P usb -p m1284p \
-  -U flash:w:dist/newboot-0.4.1-larsp-m1284p.hex:i \
+  -U flash:w:dist/sd2iec-bootloader-1.0-m1284p-larsp.hex:i \
   -U efuse:w:0xFD:m \
   -U hfuse:w:0xD2:m \
   -U lfuse:w:0xE7:m
 ```
 
-2. Copy the `.bin` to the root of the SD card and power on. The file name does not matter. Builds of this fork are development versions, the bootloader flashes them whenever the file differs from the chip.
-3. Updates: copy the new `.bin` to the card.
-
-To write the firmware with the programmer and keep the bootloader, add `-D`:
+The fuses must start the chip in a boot loader of 4 KB (`BOOTRST` = 0, `BOOTSZ` = 01). If the board already has one of this size, leave them as they are:
 
 ```
-avrdude -c usbasp -P usb -p m1284p -D \
+avrdude -c usbasp -P usb -p m1284p \
+  -U flash:w:dist/sd2iec-bootloader-1.0-m1284p-larsp.hex:i
+```
+
+2. Copy the firmware to the root directory of the card and power on. The name must end with `.bin`. The LED flickers for about 7 seconds, then the firmware starts.
+3. Updates: copy the new `.bin` to the card. Leave only one there. The boards larsp and evo2, with and without a display, have the same ID, so the bootloader cannot tell their files apart. All builds of this fork have version 0 for it, so of several files it takes the one with the newest date. It is programmed only if it is not the one in the chip, so an older firmware comes back if it is the only file. Of several primary partitions the first one with a firmware is used.
+
+If the power fails during an update, the next start does it again. Keep the card in until then. A chip without a firmware blinks until there is a card with one.
+
+To write the firmware with the programmer, write both in one command. The programmer erases the whole chip first, the bootloader too:
+
+```
+avrdude -c usbasp -P usb -p m1284p \
+  -U flash:w:dist/sd2iec-bootloader-1.0-m1284p-larsp.hex:i \
   -U flash:w:dist/sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin:r
 ```
 
 ## Build
 
-Needs `avr-gcc` and `avr-libc`. One config:
+Needs `avr-gcc`, `avr-libc` and `perl`. One config:
 
 ```
 make CONFIG=configs/config-larsp-oled
 ```
 
-The binary is `obj-m1284p-larsp-oled/sd2iec.bin`. All configs, into `dist/` as `sd2iec-<version>-<mcu>-<config>.bin`, for example `sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin`:
+The binary is `obj-m1284p-larsp-oled/sd2iec.bin`. The bootloader, as `obj-m1284p-larsp-oled/sd2iec-bootloader.hex`:
+
+```
+make CONFIG=configs/config-larsp-oled bootloader
+```
+
+All configs, into `dist/` as `sd2iec-<version>-<mcu>-<config>.bin`, for example `sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin`:
 
 ```
 make dist
 ```
 
+This builds the bootloaders too, as `sd2iec-bootloader-<version>-<mcu>-<board>.hex`.
+
 `DISTCONFIGS="larsp-lcd evo2-lcd"` builds only some configs.
 
-`make check-size` builds everything and fails when a build outgrows flash or leaves too little RAM for the stack. Limits: `scripts/check-size.py`.
+`make check-size` builds everything and fails when a firmware outgrows flash or leaves too little RAM for the stack. It shows the size of the bootloaders too. Limits: `scripts/check-size.py`.
 
 `make test` tests the firmware in an emulator, `make test-card` writes a test for a real C128 to an SD card. See [tests/README.md](tests/README.md).
 
@@ -371,6 +393,8 @@ The version format is `<major>.<build>[.<revision>]-JPU[+LCD|+OLED]`, for exampl
 | `-JPU` | this fork |
 | `+LCD` | builds with LCD support |
 | `+OLED` | builds with WS0010 OLED support |
+
+The bootloader has its own version, for example `1.0`. It is in the file name, and the last 16 bytes of the flash contain it as `SD2IEC BOOT 1.0`.
 
 | Where | Example |
 |---|---|
