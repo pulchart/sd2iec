@@ -86,7 +86,11 @@ jobs:
           - suite: loaders
             name: Fast loaders
           - suite: robust
-            name: Error handling and power loss
+            name: Power loss and full card
+          - suite: card-read
+            name: Card read errors and changes
+          - suite: card-write
+            name: Card write errors
     name: "Test: ${{ matrix.name }}"
     runs-on: ubuntu-latest
     timeout-minutes: 30
