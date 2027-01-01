@@ -621,6 +621,15 @@ static uint8_t read_flash(uint32_t addr) {
   return flash[addr];
 }
 
+/* lpm, also reads the low fuse byte after SPMCSR was set for it */
+static uint8_t load_flash(uint32_t addr) {
+  if ((mem[SPMCSR] & 0x3f) == 0x09) {
+    mem[SPMCSR] &= ~0x09;
+    return 0xff;                        /* a crystal */
+  }
+  return read_flash(addr);
+}
+
 static uint8_t read_mem(uint16_t addr) {
   uint8_t val;
 
@@ -982,7 +991,7 @@ static int op_memory(uint16_t op) {
     z = reg16(30);
     if (mode & 2)
       z |= (mem[RAMPZ] & 1) << 16;
-    mem[d] = read_flash(z);
+    mem[d] = load_flash(z);
     if (mode & 1) {
       set_reg16(30, ++z);
       if (mode & 2)
