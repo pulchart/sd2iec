@@ -144,40 +144,59 @@ uint16_t command_crc(const uint8_t start_offset, const uint8_t end_offset) {
 #endif
 
 #if defined(CONFIG_LOADER_KRILL) || defined(CONFIG_LOADER_BOOZE) || defined(CONFIG_LOADER_SPINDLE) || defined(CONFIG_LOADER_BITFIRE) || defined(CONFIG_LOADER_SPARKLE)
+/* If set, the next wait_bus() has no timeout: for the start of a block if the */
+/* host may be busy with something else before that. It ends when all of these  */
+/* lines are low, that does only the KERNAL after a reset of the host.         */
+iec_bus_t block_start;
+
 /**
- * Wait for ATN low with a variable (but not very precise) timeout.
+ * Wait while the bus lines have the given state, with a (not very precise)
+ * timeout.
  *
- * @to: if != 0, this is the timeout in [ms]. The minimum timeout is 10ms
- *      and it is rounded down to next 10ms multiple if > 10ms. If == 0,
- *      there is no timeout, but this might be easier to achieve with just
- *      a "while (IEC_ATN);".
+ * @mask:  the lines to check
+ * @state: the lines of them that are high
+ * @to:    timeout in units of 10ms, not 0
  *
  * Returns != 0 if timed out, 0 otherwise.
  */
-uint8_t wait_atn_low(uint16_t to) {
-  /* botch timeout using multiple 10ms timeouts */
-  while (true) {
+uint8_t wait_bus(iec_bus_t mask, iec_bus_t state, uint8_t to) {
+  iec_bus_t bus, reset = block_start;
+
+  block_start = 0;
+  while (reset) {
+    bus = iec_bus_read();
+    if ((bus & mask) != state)
+      return false;
+    if (!(bus & reset))
+      return true;
+  }
+
+  do {
     start_timeout(10000); // caution: max. duration on AVR is 16000 == 16ms!
 
-    while (to == 0 || !has_timed_out()) {
-      if (!IEC_ATN)
+    while (!has_timed_out())
+      if ((iec_bus_read() & mask) != state)
         return false;
-    }
+  } while (--to);
 
-    if (to <= 10)
-      return true; // timed out
+  return true; // timed out
+}
 
-    to -= 10;
-  }
+uint8_t wait_atn_low(void) {
+  return wait_bus(IEC_BIT_ATN, IEC_BIT_ATN, 100);
+}
+
+/* The KERNAL of the C128 calls the drive soon after a reset and it      */
+/* holds ATN until the drive releases DATA, so this needs a timeout too. */
+uint8_t wait_atn_high(void) {
+  return wait_bus(IEC_BIT_ATN, 0, 100);
 }
 
 /**
  * Write a byte LSB first using CLK and DATA as data lines. ATN is the
  * clock line and is driven by the host.
  *
- * @to:  if != 0, this is a timeout in [ms] applied when waiting for the
- *       falling ATN edge. The minimum timeout is 10ms and it is rounded
- *       down to next 10ms multiple if > 10ms (see wait_atn_low()).
+ * @to:  timeout for each ATN edge in units of 10ms, see wait_bus()
  * @enc: if != NULL, pointer to a bit shuffle table used while sending.
  *       The table must consist of 8 bitmasks. The resulting byte has a
  *       bit corresponding to a table index set, if the bit as indicated
@@ -185,30 +204,22 @@ uint8_t wait_atn_low(uint16_t to) {
  *
  * Returns != 0 if timeout occured, 0 otherwise.
  */
-uint8_t clocked_write_byte(uint8_t b, const uint8_t *enc, uint16_t to) {
+uint8_t clocked_write_byte_10ms(uint8_t b, const uint8_t *enc, uint8_t to) {
   uint8_t i, o;
-
-  for (i = 0; i < 8; i +=2 ) {
+  for (i = 4; i > 0; i--) {
     if (enc != NULL) { // shuffle bits if an encoding has been specified
-      if (b & pgm_read_byte(enc+i)) {
+      o = 0;
+      if (b & pgm_read_byte(enc++))
         o = 0x01;
-      } else {
-        o = 0x00;
-      }
-      if (b & pgm_read_byte(enc+i+1)) {
+      if (b & pgm_read_byte(enc++))
         o |= 0x02;
-      }
     } else {
       o = b;
       b >>= 2;
     }
 
-    if (i&2) {
-      if (wait_atn_low(to))
-        return 1; // timeout
-    } else {
-      while (!IEC_ATN);
-    }
+    if (wait_bus(IEC_BIT_ATN, i&1 ? IEC_BIT_ATN : 0, to))
+      return 1; // timeout
 
     set_clock(o&1);
     set_data(o&2);
@@ -226,16 +237,16 @@ uint8_t clocked_write_byte(uint8_t b, const uint8_t *enc, uint16_t to) {
  * next transition of the clock line, so the caller has to make
  * sure it is in the correct state when calling this function.
  *
- * @to: if != 0, the transfer is aborted if the clock line does not
- *      change for the specified time in [ms]. The caller has to
+ * @to: the transfer is aborted if the clock line does not change for the
+ *      specified time in units of 10ms. If it is 0 there is no limit for
+ *      the first change and 90ms for each after it. The caller has to
  *      check for a possible timeout by calling has_timed_out()
  *      immediately (!) after clocked_read_byte() returned.
  *
  * Returns the byte read or 0, if the timeout occured.
  */
-uint8_t clocked_read_byte(iec_bus_t clk, iec_bus_t data, uint16_t to)  {
-  uint8_t   i, b = 0;
-  uint16_t  tc;
+uint8_t clocked_read_byte_10ms(iec_bus_t clk, iec_bus_t data, uint8_t to)  {
+  uint8_t   i, tc, b = 0;
   iec_bus_t bus;
 
   bus = iec_bus_read();
@@ -249,10 +260,8 @@ timeout_loop:
     while ((iec_bus_read() & clk) == (bus & clk)) {
       if (tc != 0 && has_timed_out()) {
         /* Abort if the clock line hasn't changed before the timeout */
-        if (tc <= 10)
+        if (--tc == 0)
           return 0; // timed out
-
-        tc -= 10;
 
         goto timeout_loop;
       }
@@ -262,6 +271,8 @@ timeout_loop:
     bus = iec_bus_read();
 
     b = b >> 1 | (bus & data ? 0 : 0x80);
+    if (to == 0)
+      to = 9;
   }
 
   cancel_timeout();

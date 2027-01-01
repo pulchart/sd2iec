@@ -229,15 +229,15 @@ delay_7:                        ; 3+4=7 (16 bit PC) / 4+5=9 (22 bit PC)
         .endm
 
         ;; wait for ATN high
-wait_atn_high:
+spin_atn_high:
         sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
-        rjmp    wait_atn_high
+        rjmp    spin_atn_high
         ret
 
         ;; wait for ATN low
-wait_atn_low:
+spin_atn_low:
         sbic    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
-        rjmp    wait_atn_low
+        rjmp    spin_atn_low
         ret
 
 
@@ -1032,12 +1032,12 @@ dlgb_nibble:
         swap    r24                     ; 2nd loop: r24 = 7654....
         lsr     r24                     ; 2nd loop: r24 = .7654...
 
-        rcall   wait_atn_low
+        rcall   spin_atn_low
         ; 1st: get bits 5,7 @ 0,2 / 2nd: get bits 1,3 @ 0,2 - changes r19
         rcall   get_bits_from_clk_data  ; 1st: r24 = .....7.5 / 2nd: .76543.1
         lsl     r24                     ; 1st: r24 = ....7.5. / 2nd: 76543.1.
 
-        rcall   wait_atn_high
+        rcall   spin_atn_high
         ; 1st: get bits 4,6 @ 0,2 / 2nd: get bits 0,2 @ 0,2 - changes r19
         rcall   get_bits_from_clk_data  ; 1st: r24 = ....7654 / 2nd: 76543210
 
@@ -1067,12 +1067,12 @@ dsb_bitloop:
         ; send r0[0,1] to CLOCK and DATA, shift r0 right two times
         ; changes r19
         rcall   send_bits_to_clk_data
-        rcall   wait_atn_low
+        rcall   spin_atn_low
 
         ; send r0[0,1] to CLOCK and DATA, shift r0 right two times
         ; changes r19
         rcall   send_bits_to_clk_data
-        rcall   wait_atn_high
+        rcall   spin_atn_high
 
         dec     r18             ; decrement bitpair counter
         brne    dsb_bitloop     ; loop until done
@@ -2308,7 +2308,9 @@ hl_send_byte_common:
 #ifdef CONFIG_LOADER_KRILL
         ;;
         ;; send a byte using Krill's loader's resend protocol
-        ;; called with byte in r24, returns nonzero if ATN stays high for a second
+        ;; called with byte in r24 and ATN low, returns nonzero if the host does not
+        ;; change ATN for a second. With block_start there is no limit, but it ends
+        ;; when all of these lines are low, see wait_bus()
         ;;
 
         ;; uint8_t krill_send_byte_resend(uint8_t byte)
@@ -2322,27 +2324,42 @@ krill_send_byte_resend:
 #else
         nop                     ; port bits are line levels, send as is
 #endif
+        lds     r25, block_start
+        sts     block_start, r1
 1:
         mov     r0, r24
+        cpse    r25, r1
+        rjmp    5f
 
-        ;; wait for ATN low, 7 cycles per loop
-        ldi     r20, 0
-        ldi     r21, 0
-        ldi     r22, CONFIG_MCU_FREQ / 7 / 65536
+        ;; wait for ATN high, 9 cycles per loop, it is checked twice to react in time
 2:
-        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
-        rjmp    3f
+        ldi     r22, CONFIG_MCU_FREQ / 9 / 65536
+3:
+        sbic    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    4f
         subi    r20, 1
         sbci    r21, 0
+        sbic    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    4f
         sbci    r22, 0
-        brcc    2b
+        brcc    3b
+6:
         ldi     r24, 1
         ret
-3:
-        rcall   wait_atn_high
+
+        ;; the same for the start of a block, 8 cycles per loop
+5:
+        in      r20, _SFR_IO_ADDR(IEC_INPUT)
+        sbic    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    4f
+        and     r20, r25
+        breq    6b
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    5b
+4:
 
         ;; send bits 0+1
-        delay_us 10, -16-RET_OFFSET-RCALL_OFFSET
+        delay_us 10, -14-RCALL_OFFSET
         rcall   send_bits_to_clk_data ; 10+6 or 11+7
 
         ;; send bits 2+3
@@ -2364,14 +2381,22 @@ krill_send_byte_resend:
 
         ;; return if the host has set ATN in time
         sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
-        rjmp    4f
+        rjmp    5f
 
         ;; otherwise set clock to signal that we are going to send again
         xcbi    _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
+        push    r24
+        call    wait_atn_low
+        pop     r25
+        tst     r24
+        brne    6f                      ; timeout
+        mov     r24, r25
+        clr     r25
         rjmp    1b
 
-4:
+5:
         clr     r24
+6:
         ret
 
 #endif

@@ -180,11 +180,16 @@ void burst_fastload(void);
 /* functions that are shared between multiple loaders */
 /* currently located in fastloader.c                  */
 int16_t gijoe_read_byte(void);
-uint8_t clocked_read_byte(iec_bus_t clk, iec_bus_t data, uint16_t to);
-uint8_t clocked_write_byte(uint8_t b, const uint8_t *enc, uint16_t to);
+uint8_t clocked_read_byte_10ms(iec_bus_t clk, iec_bus_t data, uint8_t to);
+#define clocked_read_byte(clk, data, ms) clocked_read_byte_10ms(clk, data, (ms) / 10)
+extern iec_bus_t block_start;
+uint8_t clocked_write_byte_10ms(uint8_t b, const uint8_t *enc, uint8_t to);
+#define clocked_write_byte(b, enc, ms) clocked_write_byte_10ms(b, enc, (ms) / 10)
 
 uint16_t command_crc(const uint8_t start_offset, const uint8_t end_offset);
-uint8_t wait_atn_low(uint16_t timeout);
+uint8_t wait_atn_low(void);
+uint8_t wait_atn_high(void);
+uint8_t wait_bus(iec_bus_t mask, iec_bus_t state, uint8_t to);
 const file_quirks_t *get_file_quirks(const file_quirks_t *, uint16_t);
 # endif // CONFIG_HAVE_IEC
 

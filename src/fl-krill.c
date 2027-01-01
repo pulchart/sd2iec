@@ -267,19 +267,13 @@ uint8_t krill_send_byte_atn(uint8_t b) {
 /* used by >=r184 if connected to a host with fast serial support (e.g. C128) */
 static uint8_t krill_send_byte_burst(uint8_t b) {
   uint8_t atn = IEC_ATN;
+
   fs_send_byte(b);
   /* toggle clock in case loader was built with ASYNCHRONOUS_BURST_HANDSHAKE */
   set_clock(!IEC_CLOCK);
 
   /* wait for read acknowledge */
-  if (atn) {
-    if (wait_atn_low(1000))
-      return 1;
-  } else {
-    while (!IEC_ATN);
-  }
-
-  return 0;
+  return wait_bus(IEC_BIT_ATN, atn ? IEC_BIT_ATN : 0, 100);
 }
 
 static uint8_t load_drivecode(session_t *s) {
@@ -397,7 +391,7 @@ static uint8_t load_drivecode(session_t *s) {
     detected_variant = ptr;
   }
 
-  return wait_atn_low(1000);
+  return wait_atn_low();
 }
 
 /* set up the directory state after a disk change */
@@ -595,7 +589,10 @@ static uint8_t send_file(session_t *s) {
   uint8_t  bi;
   uint8_t  to = 0;
   uint16_t i;
-  uint8_t bdel;
+  uint8_t  bdel;
+  uint8_t  loader = detected_loader;
+  uint8_t  end = loader > FL_KRILL_R146 ? 0 : 0xfe; /* status ok */
+  bool     burst = loader >= FL_KRILL_R184 && (iec_data.iecflags & FAST_SERIAL);
 
   bdel = get_block_delay(s->file_crc);
 
@@ -606,7 +603,7 @@ static uint8_t send_file(session_t *s) {
   } else {
     /* no "file not found" error for "next file" at the end of the directory */
     if (!dir_changed && command_buffer[0] == '*')
-      hd[0] = detected_loader > FL_KRILL_R146 ? 0 : 0xfe;
+      hd[0] = end;
   }
 
   bi = 0;
@@ -614,7 +611,7 @@ static uint8_t send_file(session_t *s) {
   while (true) {
     if (buf) {
       /* prepare block metadata */
-      switch (detected_loader) {
+      switch (loader) {
         case FL_KRILL_R58PRE:
         case FL_KRILL_R58:
         case FL_KRILL_R146:
@@ -640,31 +637,31 @@ static uint8_t send_file(session_t *s) {
 
     ATOMIC_BLOCK( ATOMIC_FORCEON ) {
       /* data ready */
-      set_data(detected_loader == FL_KRILL_R164);
-      set_clock(detected_loader != FL_KRILL_R164);
+      set_data(loader == FL_KRILL_R164);
+      set_clock(loader != FL_KRILL_R164);
 
-      if (detected_loader >= FL_KRILL_R184) {
+      if (loader >= FL_KRILL_R192) {
         /* check for "file exists" test (CLK set by host) */
-        if (detected_loader >= FL_KRILL_R192) {
-          while (!IEC_ATN && IEC_CLOCK);
+        while (!IEC_ATN && IEC_CLOCK);
 
-          if (!IEC_CLOCK) {
-            while (!IEC_ATN);
-            set_data(buf != NULL);
-            /* buffer will be cleaned up by main loop */
-            buf = NULL;
-            goto abort;
-          }
+        if (!IEC_CLOCK) {
+          to = wait_atn_high();
+          set_data(buf != NULL);
+          /* buffer will be cleaned up by main loop */
+          buf = NULL;
+          goto abort;
         }
-
-        if (iec_data.iecflags & FAST_SERIAL) {
-          while (!IEC_ATN);
-          set_clock(0);
-        }
-      } else if (detected_loader <= FL_KRILL_R146) {
+      } else if (loader <= FL_KRILL_R146) {
         while (IEC_ATN);
       }
 
+      /* the KERNAL pulls the line that is high now */
+      block_start = loader == FL_KRILL_R164 ? IEC_BIT_ATN | IEC_BIT_DATA : IEC_BIT_ATN | IEC_BIT_CLOCK;
+      if (burst) {
+        if (wait_atn_high())
+          return 1;
+        set_clock(0);
+      }
       to = fast_send_byte(hd[0]);
       if (buf != NULL && !to) {
         to = fast_send_byte(hd[1]);
@@ -676,22 +673,24 @@ static uint8_t send_file(session_t *s) {
       }
 
       /* 2-bit fast_send_byte() exits with ATN low (bitpair not yet ackowledged) */
-      if (!(iec_data.iecflags & FAST_SERIAL))
-        while (!IEC_ATN);
+      if (!burst && !to)
+        to = wait_atn_high();
 
       /* busy */
-      set_clock(detected_loader == FL_KRILL_R164);
-      set_data(detected_loader != FL_KRILL_R164);
+      set_clock(loader == FL_KRILL_R164);
+      set_data(loader != FL_KRILL_R164);
     }
 
     if (buf != NULL && bdel != 0)
       delay_ms(bdel);
 
 abort:
-    if (buf == NULL && detected_loader == FL_KRILL_R58PRE)
+    if (buf == NULL && loader == FL_KRILL_R58PRE)
       while (IEC_ATN);
 
-    if (to || ((detected_loader > FL_KRILL_R146 || buf == NULL) && wait_atn_low(1000)) || buf == NULL)
+    if (!to && (loader > FL_KRILL_R146 || buf == NULL))
+      to = wait_atn_low();
+    if (to || buf == NULL)
       break;
 
     if (!buf->sendeoi) {
@@ -703,7 +702,7 @@ abort:
       hd[0] = 0xff; /* error */
     } else {
       /* this was the last block, status ok */
-      hd[0] = detected_loader > FL_KRILL_R146 ? 0 : 0xfe;
+      hd[0] = end;
     }
 
     cleanup_and_free_buffer(buf);
@@ -1000,6 +999,9 @@ static uint8_t custom_code_handler(session_t *s) {
       }
     }
 
+    if (handler == NULL) /* the length was wrong, the host was reset */
+      return 1;
+
     len = handler(s);
   }
 
@@ -1101,8 +1103,10 @@ bool load_krill(UNUSED_PARAMETER) {
         break;
     }
 
-    /* Wait for the request line to be set */
-    while (iec_bus_read() & req_line);
+    /* Wait for the request line to be set, the host holds ATN until then */
+    while (iec_bus_read() & req_line)
+      if (IEC_ATN)
+        goto exit; /* it was reset */
   }
 
 exit:

@@ -30,6 +30,7 @@
 #include "llfl-common.h"
 #include "system.h"
 #include "fastloader-ll.h"
+#include "fastloader.h"
 
 static const generic_2bit_t krill_resend_def = {
   .pairtimes = {100, 180, 260, 340},
@@ -45,6 +46,7 @@ uint8_t krill_send_byte_resend(uint8_t byte) {
 
   for (;;) {
     llfl_wait_atn(1);
+    block_start = 0;
 
     /* transmit data */
     llfl_generic_load_2bit(&krill_resend_def, byte);

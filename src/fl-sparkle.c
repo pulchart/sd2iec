@@ -585,7 +585,7 @@ static uint8_t send_bundle(session_t *s, uint8_t bundle) {
       }
     }
 
-    if (wait_atn_low(1000))
+    if (wait_atn_low())
       return 1;
 
     if (detected_loader != FL_SPARKLE_10) {
@@ -599,7 +599,7 @@ static uint8_t send_bundle(session_t *s, uint8_t bundle) {
     ATOMIC_BLOCK( ATOMIC_FORCEON ) {
       set_clock(0);
       set_data(detected_loader == FL_SPARKLE_10);  // only 1.0 sets ATNA
-      while (!IEC_ATN);
+      while (!IEC_ATN); // 1.5 waits for the next bundle here, so no timeout
 
       for (i = 0;; i++) {
         if (clocked_write_byte(buf->data[i], NULL, 1000))
@@ -609,7 +609,8 @@ static uint8_t send_bundle(session_t *s, uint8_t bundle) {
       }
 
       /* clocked_write_byte() exits with the last bitpair not yet ackowledged */
-      while (!IEC_ATN);
+      if (wait_atn_high())
+        return 1; // timeout
     }
 
     set_clock(1);
@@ -641,7 +642,9 @@ static uint8_t send_bundle(session_t *s, uint8_t bundle) {
 
   while (IEC_ATN); // takes a long time on 1.0 ("OMG got balls!")
 
-  return 0;
+  /* 1.5 pulls CLOCK and DATA now, the KERNAL only CLOCK before it calls the drive */
+  delay_us(2);
+  return detected_loader == FL_SPARKLE_15 && !IEC_CLOCK && IEC_DATA;
 }
 
 bool load_sparkle(UNUSED_PARAMETER) {
@@ -676,7 +679,7 @@ bool load_sparkle(UNUSED_PARAMETER) {
   set_data(0); // drive ready
 
   while (true) {
-    if (wait_atn_low(1000))
+    if (wait_atn_low())
       goto exit;
 
     if (detected_loader != FL_SPARKLE_10) {
