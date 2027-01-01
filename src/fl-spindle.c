@@ -154,7 +154,7 @@ static const PROGMEM uint8_t encoding_v2[] = {
 /* 2.x only: send current block and checksum, update next_cmd if applicable */
 static uint8_t send_block(session_t *s) {
   uint16_t i;
-  uint8_t  b, cs;
+  uint8_t  b, cs, cs_ok;
 
   while (true) {
     set_clock(detected_loader == FL_SPINDLE_21);
@@ -175,19 +175,20 @@ static uint8_t send_block(session_t *s) {
         if (clocked_write_byte(~b, encoding_v2, 1000))
           return 1; // timeout
       }
+
+      /* clocked_write_byte() exits with the last bitpair not yet ackowledged */
+      while (!IEC_ATN);
+
+      set_clock(1);
+      set_data(1);
+
+      /* wait for host acknowledge, an interrupt would take longer than the timeout */
+      start_timeout(10);
+      while (!(iec_bus_read() & (IEC_BIT_CLOCK|IEC_BIT_DATA)));
+      cs_ok = !has_timed_out();
     }
 
-    /* clocked_write_byte() exits with the last bitpair not yet ackowledged */
-    while (!IEC_ATN);
-
-    set_clock(1);
-    set_data(1);
-
-    /* wait for host acknowledge */
-    start_timeout(10);
-    while (!(iec_bus_read() & (IEC_BIT_CLOCK|IEC_BIT_DATA)));
-
-    if (!has_timed_out()) // host ack received
+    if (cs_ok) // host ack received
       break;
 
     /* no host ack, send again */
