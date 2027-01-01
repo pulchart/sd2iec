@@ -59,9 +59,10 @@ uint8_t eefs_partition;
  * to a 0xa0-padded file name.
  */
 static void repad_filename(uint8_t *name) {
-  uint8_t len = ustrlen(name);
+  uint8_t len = ustrlen(name);          /* a longer name is cut */
 
-  memset(name + len, 0xa0, CBM_NAME_LENGTH - len);
+  while (len < CBM_NAME_LENGTH)
+    name[len++] = 0xa0;
 }
 
 /**
@@ -300,10 +301,21 @@ static uint8_t eefs_delete(path_t *path, cbmdirent_t *dent) {
   (void)path;
 
   eefs_error_t res;
+  eefs_fh_t fh;
+
+  repad_filename(dent->name);
+
+  /* the next file would get the entry that an open one still writes to */
+  if (eepromfs_open(dent->name, &fh, EEFS_MODE_READ) == EEFS_ERROR_OK)
+    for (buffer_t *buf = buffers; buf < buffers + CONFIG_BUFFER_COUNT; buf++)
+      if (buf->allocated && buf->refill == eefs_refill_write &&
+          buf->pvt.eefh.entry == fh.entry) {
+        set_error(ERROR_WRITE_FILE_OPEN);
+        return 255;
+      }
 
   set_dirty_led(1);
 
-  repad_filename(dent->name);
   res = eepromfs_delete(dent->name);
   translate_error(res);
 

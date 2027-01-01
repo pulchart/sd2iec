@@ -297,6 +297,50 @@ class Commands(TestCase):
         self.assertEqual(dev.load(8, "!:THREE"), SHORT + b"THREE")
         self.assertEqual(dev.load(8, "!:FOUR"), DATA[:1000])
 
+    def test_scratch_many_eeprom_files(self):
+        """Save and scratch in the EEPROM more often than it has places for files."""
+        dev = self.start({})
+        for _ in range(20):
+            self.assertStatus(dev.save(8, "!:X", DATA[:900]), 0)
+            self.assertStatus(dev.command(8, "S!:X"), 1)
+
+    def test_scratch_an_open_eeprom_file(self):
+        """A file in the EEPROM that is open for writing cannot be scratched."""
+        dev = self.start({})
+        dev.open(8, 2, "!:A,P,W")
+        dev.write(8, 2, b"0123456789")
+        self.assertStatus(dev.command(8, "S!:A"), 60)
+        self.assertStatus(dev.save(8, "!:B", DATA[:300]), 0)
+        dev.close(8, 2)
+        dev = self.start()
+        self.assertEqual(dev.load(8, "!:A"), b"0123456789")
+        self.assertEqual(dev.load(8, "!:B"), DATA[:300])
+        self.assertStatus(dev.command(8, "S!:A"), 1)
+
+    def test_append_to_eeprom_files(self):
+        """,A adds to files of several lengths in the EEPROM."""
+        dev = self.start({})
+        for size in 0, 1, 63, 64, 65, 300, 640, 900:
+            with self.subTest(size):
+                dev.save(8, "!:X", DATA[:size])
+                start = len(dev.load(8, "!:X") or b"")
+                for part in DATA[1000:1003], DATA[1100:1400]:
+                    dev.open(8, 2, "!:X,P,A")
+                    dev.write(8, 2, part)
+                    dev.close(8, 2)
+                    self.assertStatus(dev.status(8), 0)
+                self.assertEqual(dev.load(8, "!:X")[start:], DATA[1000:1003] + DATA[1100:1400])
+                self.assertEqual(dev.load(8, "!:X")[:size], DATA[:size])
+                self.assertStatus(dev.command(8, "S!:X"), 1)
+
+    def test_long_name_in_the_eeprom(self):
+        """A new name with more than 16 letters is cut in the EEPROM."""
+        dev = self.start({})
+        self.assertStatus(dev.save(8, "!:X", SHORT), 0)
+        self.assertStatus(dev.command(8, "R!:ABCDEFGHIJKLMNOPQRST=!:X"), 0)
+        self.assertEqual(dev.directory(8, "$!")[1], {"ABCDEFGHIJKLMNOP": "PRG"})
+        self.assertEqual(dev.load(8, "!:ABCDEFGHIJKLMNOP"), SHORT)
+
     def test_format_the_eeprom(self):
         """N!: deletes the files in the EEPROM and keeps the settings and the card."""
         dev = self.start({"ONE": SHORT})
