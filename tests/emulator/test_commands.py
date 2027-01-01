@@ -273,6 +273,15 @@ class Commands(TestCase):
         self.assertStatus(dev.command(8, "XI1"), 0)
         self.assertEqual(dev.directory(8)[1], {"DISK.D64": "DIR"})
 
+    def test_missing_partition(self):
+        """Commands for a partition that is not there give an error."""
+        dev = self.start({"SUB/ONE": SHORT})
+        for command in "RD9:SUB", "MD9:NEW", "CD9:SUB", "S9:ONE", "R9:TWO=ONE", "C9:TWO=ONE", "N9:X,01", "V9", "CP9":
+            with self.subTest(command):
+                self.assertGreaterEqual(int(dev.command(8, command)[:2]), 20)
+                self.assertRegex(dev.command(8, "UI"), "^73,")
+        self.assertEqual(self.card.listing(), ["SUB", "SUB/ONE"])
+
     def test_eeprom_files(self):
         """A file in the EEPROM survives a power off."""
         dev = self.start({})

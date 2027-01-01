@@ -946,6 +946,8 @@ static void parse_rmdir(void) {
   part = parse_partition(&str);
   if (*str != ':') {
     set_error(ERROR_SYNTAX_NONAME);
+  } else if (part >= max_part) {
+    set_error(ERROR_DRIVE_NOT_READY);
   } else {
     path.part = part;
     path.dir  = partition[part].current_dir;
