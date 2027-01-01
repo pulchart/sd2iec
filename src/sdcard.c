@@ -143,27 +143,13 @@ static inline uint32_t swap_word(uint32_t input) {
  * is assumed to be MSB first, passing 0 for start will read starting
  * from the highest-value bit of the first byte of the buffer.
  */
-static uint32_t getbits(void *buffer, uint16_t start, int8_t bits) {
-  uint8_t *buf = buffer;
+static uint32_t getbits(const uint8_t *buffer, uint8_t start, uint8_t bits) {
   uint32_t result = 0;
 
-  if ((start % 8) != 0) {
-    /* Unaligned start */
-    result += buf[start / 8] & (0xff >> (start % 8));
-    bits  -= 8 - (start % 8);
-    start += 8 - (start % 8);
-  }
-  while (bits >= 8) {
-    result = (result << 8) + buf[start / 8];
-    start += 8;
-    bits -= 8;
-  }
-  if (bits > 0) {
-    result = result << bits;
-    result = result + (buf[start / 8] >> (8-bits));
-  } else if (bits < 0) {
-    /* Fraction of a single byte */
-    result = result >> -bits;
+  for (; bits; bits--, start++) {
+    result <<= 1;
+    if (buffer[start / 8] & (0x80 >> (start % 8)))
+      result |= 1;
   }
   return result;
 }
