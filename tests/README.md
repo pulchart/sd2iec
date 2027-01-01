@@ -105,7 +105,7 @@ Delete the directory `SD2TEST` from the card.
 | `emulator/test_commands.py` | DOS commands, listings and files in the EEPROM |
 | `emulator/test_modes.py` | the extension modes `XE0` to `XE5`: the name of a file on the card and on the C64 |
 | `emulator/test_change.py` | changing between directories and disk images, swap lists and what the display shows |
-| `emulator/test_images.py` | every disk image format, GEOS files and M2I (only with `CONFIG_M2I`) |
+| `emulator/test_images.py` | every disk image format and GEOS files |
 | `emulator/test_multidrive.py` | several devices and drives, `DRIVES.CFG`, dual drives and containers |
 | `emulator/test_loaders.py` | reading and writing sectors with the fast loaders of GEOS and Wheels |
 | `emulator/test_loaders_timed.py` | fast loaders that send the bits at fixed times: ULoad, ELoad, GMA, TCS, Hypra-Load, Epyx FastLoad, Final Cartridge III, EXOS, Action Replay 6, Ultraboot and Wings of Fury |

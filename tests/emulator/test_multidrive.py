@@ -106,16 +106,6 @@ class Drives(TestCase):
                                   "SUB/TWO.D64": disk("DISK2", TWO=TWO)})
                 self.assertEqual(dev.directory(9)[0], "DISK2")
 
-    @needs("M2I")
-    def test_m2i_in_a_directory(self):
-        """Load from an M2I while another device uses the card."""
-        m2i = b"M2I DISK        \r\n" + b"P:TWO.PRG     :SECOND          \r\n"
-        dev = self.start({"DRIVES.CFG": config("8:0 = //", "9:0 = //SUB/DISK.M2I"),
-                          "SUB/DISK.M2I": m2i, "SUB/TWO.PRG": TWO, "ONE": ONE})
-        self.assertEqual(dev.load(8, "ONE"), ONE)
-        self.assertEqual(dev.directory(9)[1], {"SECOND": "PRG"})
-        self.assertEqual(dev.load(9, "SECOND"), TWO)
-
     def move(self, dev, old, new):
         """Change the address of a device and save it, return the status."""
         dev.write(old, 15, b"U0>" + bytes([new]))

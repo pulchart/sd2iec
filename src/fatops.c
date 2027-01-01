@@ -42,7 +42,6 @@
 #include "fileops.h"
 #include "flags.h"
 #include "led.h"
-#include "m2iops.h"
 #include "p00cache.h"
 #include "parser.h"
 #include "progmem.h"
@@ -197,9 +196,9 @@ static exttype_t check_extension(uint8_t *name, uint8_t **ext) {
  * @name: pointer to the file name
  *
  * This function checks if the given file name has an extension that
- * indicates a known image file type. Returns IMG_IS_M2I for M2I files,
- * IMG_IS_[DNP|D41|D71|D81] for D64/D41/D71/D81 files or IMG_UNKNOWN
- * for an unknown file extension.
+ * indicates a known image file type. Returns IMG_IS_[DNP|D41|D71|D81]
+ * for DNP/D64/D41/D71/D81 files or IMG_UNKNOWN for an unknown file
+ * extension.
  */
 imgtype_t check_imageext(uint8_t *name) {
   uint8_t f,s,t;
@@ -214,11 +213,6 @@ imgtype_t check_imageext(uint8_t *name) {
   f = toupper(*++ext);
   s = toupper(*++ext);
   t = toupper(*++ext);
-
-#ifdef CONFIG_M2I
-  if (f == 'M' && s == '2' && t == 'I')
-    return IMG_IS_M2I;
-#endif
 
   if (f == 'D') {
     if (s == 'N' && t == 'P')
@@ -621,10 +615,6 @@ static uint8_t* build_name(uint8_t *name, uint8_t type, uint8_t how) {
   if (file_extension_mode == 5 && how != BN_X00RENAME) {
     uint8_t len = encode_xe5(name);
 
-#ifdef CONFIG_M2I
-    if (type == TYPE_RAW)
-      type = 0;
-#endif
     if (type == TYPE_PRG && should_save_raw(xe5_name))
       type = 0;
 
@@ -648,12 +638,6 @@ static uint8_t* build_name(uint8_t *name, uint8_t type, uint8_t how) {
 
   /* convert to PETSCII */
   pet2asc(name);
-
-#ifdef CONFIG_M2I
-  /* do not add a header for raw files, even if the name may be invalid */
-  if (type == TYPE_RAW)
-    return NULL;
-#endif
 
   /* known disk-image extensions are always without header or suffix */
   if (type == TYPE_PRG && should_save_raw(name))
@@ -1351,39 +1335,28 @@ static uint8_t next_x00ext(uint8_t *x00ext) {
  */
 FRESULT create_file(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf, uint8_t recordlen) {
   FRESULT res;
-  uint8_t *name, *x00ext;
+  uint8_t *x00ext;
 
-  x00ext = NULL;
-
-  /* check if the FAT name is already defined (used only for M2I) */
-#ifdef CONFIG_M2I
-  if (dent->pvt.fat.realname[0])
-    name = dent->pvt.fat.realname;
-  else
-#endif
-  {
-    ustrcpy(ops_scratch, dent->name);
-    x00ext = build_name(ops_scratch, type, BN_CREATE);
-    name = ops_scratch;
+  ustrcpy(ops_scratch, dent->name);
+  x00ext = build_name(ops_scratch, type, BN_CREATE);
 
 #ifdef CONFIG_XE5
-    /* nothing is left of a name that consists of padding only */
-    if (file_extension_mode == 5 && !*name)
-      return FR_INVALID_NAME;
+  /* nothing is left of a name that consists of padding only */
+  if (file_extension_mode == 5 && !*ops_scratch)
+    return FR_INVALID_NAME;
 #endif
-  }
 
   partition[path->part].fatfs->cdir = path->dir.fat;
 
   res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh,
-               name, FA_WRITE | FA_CREATE_NEW | (recordlen ? FA_READ : 0));
+               ops_scratch, FA_WRITE | FA_CREATE_NEW | (recordlen ? FA_READ : 0));
   while (x00ext != NULL && res == FR_EXIST) {
     /* File exists, increment extension */
     if (next_x00ext(x00ext))
       break;
 
     res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh,
-                 name, FA_WRITE | FA_CREATE_NEW | (recordlen ? FA_READ : 0));
+                 ops_scratch, FA_WRITE | FA_CREATE_NEW | (recordlen ? FA_READ : 0));
   }
 
   if (res != FR_OK)
@@ -1837,8 +1810,8 @@ static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
   lp_close_all();               // opened again when more data arrives
 #endif
 
-  /* nothing to compare: M2I entries and empty files have no cluster */
-  if (dent->opstype == OPSTYPE_M2I || dent->pvt.fat.cluster == 0)
+  /* nothing to compare: an empty file has no cluster */
+  if (dent->pvt.fat.cluster == 0)
     return 0;
 
   for (i = 0; i < max_part; i++) {
@@ -1873,21 +1846,14 @@ static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
  */
 uint8_t fat_delete(path_t *path, cbmdirent_t *dent) {
   FRESULT res;
-  uint8_t *name;
 
   if (fat_in_use(path, dent))
     return 255;
 
   set_dirty_led(1);
-  if (dent->pvt.fat.realname[0]) {
-    name = dent->pvt.fat.realname;
-    p00cache_invalidate();
-  } else {
-    name = dent->name;
-    pet2asc(name);
-  }
+  p00cache_invalidate();
   partition[path->part].fatfs->cdir = path->dir.fat;
-  res = f_unlink(partition[path->part].fatfs, name);
+  res = f_unlink(partition[path->part].fatfs, dent->pvt.fat.realname);
 
   update_leds();
 
@@ -1983,7 +1949,7 @@ static void fat_show_image(path_t *path, cbmdirent_t *dent) {
  *        NULL to move one directory up (left arrow)
  *
  * This function changes the directory of the path object to dirname.
- * If dirname specifies a file with a known extension (e.g. M2I or D64), the
+ * If dirname specifies a file with a known extension (e.g. D64), the
  * current(!) directory will be changed to the directory of the file and
  * it will be mounted as an image file. Returns 0 if successful,
  * 1 otherwise.
@@ -2025,7 +1991,7 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
   } else {
     /* Changing into a file, could be a mount request */
     if (check_imageext(dent->pvt.fat.realname) != IMG_UNKNOWN) {
-      /* D64/M2I mount request */
+      /* disk image mount request */
       free_multiple_buffers(FMB_DEV_USER_CLEAN);
       /* Open image file */
       res = f_open(part->fatfs,
@@ -2043,16 +2009,9 @@ uint8_t fat_chdir(path_t *path, cbmdirent_t *dent) {
         return 1;
       }
 
-#ifdef CONFIG_M2I
-      if (check_imageext(dent->pvt.fat.realname) == IMG_IS_M2I)
-        part->fop = &m2iops;
-      else
-#endif
-        {
-          if (d64_mount(path, dent->pvt.fat.realname))
-            return 1;
-          part->fop = &d64ops;
-        }
+      if (d64_mount(path, dent->pvt.fat.realname))
+        return 1;
+      part->fop = &d64ops;
 
       fat_show_image(path, dent);
 
@@ -3771,7 +3730,7 @@ uint8_t fat_describe(path_t *path, cbmdirent_t *dent, uint8_t *typed, uint8_t *o
 }
 #endif
 
-const PROGMEM fileops_t fatops = {  // These should be at bottom, to be consistent with d64ops and m2iops
+const PROGMEM fileops_t fatops = {  // These should be at bottom, to be consistent with d64ops
   &fat_open_read,
   &fat_open_write,
   &fat_open_rel,
