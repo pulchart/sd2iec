@@ -24,11 +24,19 @@
 */
 
 #include "config.h"
+#include "atomic.h"
 #include "diskio.h"
 #include "ata.h"
 #include "sdcard.h"
 
 volatile enum diskstates disk_state;
+
+void change_disk_state(enum diskstates from, enum diskstates to) {
+  ATOMIC_BLOCK( ATOMIC_RESTORESTATE ) {
+    if (disk_state == from)
+      disk_state = to;
+  }
+}
 
 #ifdef NEED_DISKMUX
 

@@ -44,6 +44,7 @@
 #include "utils.h"
 #include "ustring.h"
 #include "diskchange.h"
+#include "diskio.h"
 
 _Static_assert(CONFIG_COMMAND_BUFFER_SIZE < 256, "command buffer too large");
 
@@ -439,6 +440,11 @@ uint8_t change_own_list(void) {
 void change_disk(void) {
   path_t path;
 
+#ifdef HAVE_HOTPLUG
+  if (disk_state == DISK_ERROR)
+    card_recover();
+#endif
+
   if (swaplist.obj.fs == NULL) {
     DS_HOLD(1);
     /* No swaplist active, try using AUTOSWAP.LST */
@@ -464,38 +470,39 @@ void change_disk(void) {
         }
       }
 
-      /* reset error and exit */
       set_error(ERROR_OK);
-      DS_HOLD(0);
-      reset_key(0xff); // <- lazy
-      return;
     } else {
       /* Autoswaplist found, mark it as active                */
       /* and exit because the first image is already mounted. */
       globalflags |= AUTOSWAP_ACTIVE;
-      DS_HOLD(0);
-      reset_key(0xff); // <- lazy
-      return;
     }
+
+    DS_HOLD(0);
+    reset_key(0xff); // <- lazy
+    return;
   }
 
   /* Mount the next image in the list */
+  uint8_t key, blink;
+
   if (key_pressed(KEY_NEXT)) {
     linenum++;
-    reset_key(KEY_NEXT);
-    if (mount_line())
-      confirm_blink(BLINK_FORWARD);
+    key   = KEY_NEXT;
+    blink = BLINK_FORWARD;
   } else if (key_pressed(KEY_PREV)) {
     linenum--;
-    reset_key(KEY_PREV);
-    if (mount_line())
-      confirm_blink(BLINK_BACKWARD);
+    key   = KEY_PREV;
+    blink = BLINK_BACKWARD;
   } else if (key_pressed(KEY_HOME)) {
     linenum = 0;
-    reset_key(KEY_HOME);
-    if (mount_line())
-      confirm_blink(BLINK_HOME);
-  }
+    key   = KEY_HOME;
+    blink = BLINK_HOME;
+  } else
+    return;
+
+  reset_key(key);
+  if (mount_line())
+    confirm_blink(blink);
 }
 
 void change_init(void) {

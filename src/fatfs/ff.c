@@ -1132,7 +1132,7 @@ static FRESULT sync_window (	/* Returns FR_OK or FR_DISK_ERR */
 
 
 #if FF_SD2IEC
-/* Make fs the owner of the shared window, the previous owner is flushed and loses its window */
+/* Make fs the owner of the shared window, the previous owner keeps it if it cannot be flushed */
 static FRESULT win_take (
 	FATFS* fs
 )
@@ -1142,12 +1142,20 @@ static FRESULT win_take (
 
 	if (old) {
 		res = flush_window(old);
+		if (res != FR_OK) return res;
 		old->winsect = (LBA_t)0 - 1;
 	}
 	WinOwner = fs;
 	fs->wflag = 0;
 	fs->winsect = (LBA_t)0 - 1;
 	return res;
+}
+
+
+/* Write the window, it stays dirty if that fails */
+void f_flush (void)
+{
+	if (WinOwner) flush_window(WinOwner);
 }
 #endif
 
@@ -4883,7 +4891,14 @@ FRESULT f_lseek (
 
 
 	res = validate(&fp->obj, &fs);		/* Check validity of the file object */
+#if FF_SD2IEC
+	if (fp->err) {				/* The place is unknown after an error, look for it from the start */
+		fp->err = 0;
+		fp->fptr = 0;
+	}
+#else
 	if (res == FR_OK) res = (FRESULT)fp->err;
+#endif
 #if FF_FS_EXFAT && !FF_FS_READONLY
 	if (res == FR_OK && fs->fs_type == FS_EXFAT) {
 		res = fill_last_frag(&fp->obj, fp->clust, 0xFFFFFFFF);	/* Fill last fragment on the FAT if needed */
@@ -7606,9 +7621,8 @@ FRESULT l_mount (
 	fs->pdrv = drv >> 4;
 	fs->fs_type = 0;
 	fs->win = WinBuf;
-	fs->wflag = 0;
-	fs->winsect = (LBA_t)0 - 1;
-	if (WinOwner == fs) WinOwner = 0;
+	if (WinOwner) WinOwner->wflag = 0;	/* All volumes are mounted again, maybe from another card */
+	win_take(fs);
 	CurFs = fs;
 	MountPart = drv & 15;
 	Mounting = 1;

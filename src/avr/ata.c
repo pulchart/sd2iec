@@ -206,7 +206,7 @@ DSTATUS ata_initialize (BYTE drv) {
   if(drv>1) return STA_NOINIT;
   if(!(ATA_drv_flags[drv] & STA_FIRSTTIME) && disk_state != DISK_OK)
     reset_disk();
-  if(ATA_drv_flags[drv] & STA_NODISK) return STA_NOINIT; // cannot initialize a drive with no disk in it.
+  if(ATA_drv_flags[drv] & STA_NODISK) return STA_NOINIT | STA_NODISK; // cannot initialize a drive with no disk in it.
   // we need to set the drive.
   ata_write_reg (ATA_REG_LBA3, ATA_LBA3_LBA | (drv ? ATA_DEV_SLAVE : ATA_DEV_MASTER));
   do {
@@ -237,7 +237,7 @@ DSTATUS ata_initialize (BYTE drv) {
     ATA_drv_flags[drv] |= STA_48BIT;
   ATA_drv_flags[drv] &= (BYTE)~( STA_NOINIT | STA_NODISK);
 
-  disk_state = DISK_OK;
+  change_disk_state(DISK_ERROR, DISK_OK);
   return 0;
 
 di_error:

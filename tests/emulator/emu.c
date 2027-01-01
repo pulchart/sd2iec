@@ -28,7 +28,11 @@
      run <ms>             let the time pass
      buttons <mask>       1 NEXT held, 2 PREV held, 0 released
      card <0|1>           remove or insert the card
-     sdfail <n>           the next n reads of the card fail
+     sdfail <n> <after> <new>  n reads of the card fail, after so many that
+                          work, new: because somebody changes the card
+     sdbad <sector>       the card can never read this sector
+     sdmute <n> <new>     the card does not answer the next n commands, new:
+                          then somebody changes it
      sdwrite <n> <mode>   after n more written blocks the card reports an
                           error (1) or loses the data (2), 0: writes work.
                           Answers how many blocks were not written before.
@@ -190,10 +194,19 @@ static void lcd_enable(uint8_t e) {
 /*  SDHC card on SPI                                                         */
 /* ------------------------------------------------------------------------- */
 
+static void card_changed(void);
+
 static uint8_t  *card;
 static uint64_t card_size;
 static uint8_t  card_present = 1;
 static uint32_t card_fail;              /* reads that will fail */
+static uint32_t card_mute;              /* commands without an answer */
+static unsigned card_mute_new;          /* the card is changed after them */
+static int      card_no_init;           /* the last initialisation failed */
+static int      card_new;               /* changed and not initialised yet */
+static uint32_t card_fail_after;        /* reads that work before them */
+static unsigned card_fail_new;          /* they fail because of a new card */
+static unsigned card_bad;               /* this sector can never be read */
 static uint32_t card_writes;            /* writes that still work */
 static uint32_t card_blocks_failed;     /* a retry of the same block is not counted */
 static uint64_t card_failed_offset;
@@ -255,9 +268,25 @@ static void sd_command(void) {
   if ((crc7(sd_cmd, 5) << 1 | 1) != sd_cmd[5])
     die("wrong CRC of SD command %d", sd_cmd[0] & 63);
 
+  if (card_mute) {
+    card_no_init |= !(sd_cmd[0] & 63);
+    if (!--card_mute && card_mute_new)
+      card_changed();
+    return;
+  }
+  if ((sd_cmd[0] & 63) == 17 || (sd_cmd[0] & 63) == 24) {
+    if (card_no_init)
+      die("the last initialisation of the card failed, it must not be used");
+    if (card_new) {
+      sd_put(0x40);
+      return;
+    }
+  }
+
   switch (sd_cmd[0] & 63) {
   case 0:                               /* GO_IDLE_STATE */
     sd_idle = 1;
+    card_no_init = card_new = 0;
     sd_put(1);
     break;
   case 1:                               /* SEND_OP_COND */
@@ -281,9 +310,20 @@ static void sd_command(void) {
     sd_put(sd_idle);
     break;
   case 17:                              /* READ_SINGLE_BLOCK */
-    if (offset + 512 > card_size || card_fail) {
-      if (card_fail)
-        card_fail--;
+    if (card_bad && offset / 512 == card_bad) {
+      sd_put(0x40);
+      break;
+    }
+    if (card_fail && card_fail_after) {
+      card_fail_after--;
+    } else if (card_fail) {
+      card_fail--;
+      if (card_fail_new)
+        card_changed();
+      sd_put(0x40);
+      break;
+    }
+    if (offset + 512 > card_size) {
       sd_put(0x40);
       break;
     }
@@ -398,6 +438,7 @@ static void card_changed(void) {
   mem[EIFR] |= 1 << 0;
   sd_deselect();
   sd_idle = 1;
+  card_new = 1;
 }
 
 static uint8_t read_mem(uint16_t addr) {
@@ -1361,8 +1402,12 @@ static void host_main(void) {
         card_present = !!a;
         card_changed();
       }
-    } else if (sscanf(line, "sdfail %u", &a) == 1) {
-      card_fail = a;
+    } else if (sscanf(line, "sdfail %u %u %u", &a, &b, &card_fail_new) == 3) {
+      card_fail       = a;
+      card_fail_after = b;
+    } else if (sscanf(line, "sdbad %u", &card_bad) == 1) {
+    } else if (sscanf(line, "sdmute %u %u", &a, &card_mute_new) == 2) {
+      card_mute = a;
     } else if (sscanf(line, "sdwrite %u %u", &a, &b) == 2) {
       len = 4;
       memcpy(data, &card_blocks_failed, 4);

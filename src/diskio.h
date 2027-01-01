@@ -87,6 +87,9 @@ enum diskstates { DISK_CHANGED = 0, DISK_REMOVED, DISK_OK, DISK_ERROR };
 
 extern volatile enum diskstates disk_state;
 
+/* Change disk_state, but keep a card change that the interrupt has reported */
+void change_disk_state(enum diskstates from, enum diskstates to);
+
 /* Disk type - part of the external API except for ATA2! */
 #define DISK_TYPE_ATA        0
 #define DISK_TYPE_ATA2       1

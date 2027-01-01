@@ -406,6 +406,7 @@ FRESULT l_opencluster (FATFS* fs, FIL* fp, DWORD clst);				/* Open a cluster as 
 FRESULT l_getfree (FATFS* fs, DWORD* nclst, DWORD maxclst);			/* Get number of free clusters, stop at maxclst (0:no limit) */
 FRESULT l_parent (FATFS* fs, DWORD clst, DWORD* parent);				/* Get the start cluster of the parent of a directory */
 FRESULT l_getlabel (FATFS* fs, BYTE* label);						/* Get volume label */
+void f_flush (void);												/* Write the window, it stays dirty if that fails */
 #endif
 
 /* Some API fucntions are implemented as macro */

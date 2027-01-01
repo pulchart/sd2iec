@@ -122,11 +122,7 @@ static void iec_idle_card_change(void) {
     removal_handled = 0;
   if (state == DISK_CHANGED || (state == DISK_REMOVED && !removal_handled)) {
     removal_handled = (state == DISK_REMOVED);
-    set_busy_led(1);
-    free_multiple_buffers(FMB_ALL);
-    change_init();
-    filesystem_init(0);
-    update_leds();
+    card_recover();
   }
 }
 #else
@@ -929,17 +925,7 @@ void iec_mainloop(void) {
 #ifdef HAVE_HOTPLUG
         /* This seems to be a nice point to handle card changes */
         if (disk_state != DISK_OK) {
-          set_busy_led(1);
-          /* If the disk was changed the buffer contents are useless */
-          if (disk_state == DISK_CHANGED || disk_state == DISK_REMOVED) {
-            free_multiple_buffers(FMB_ALL);
-            change_init();
-            filesystem_init(0);
-          } else
-            /* Disk state indicated an error, try to recover by initialising */
-            filesystem_init(1);
-
-          update_leds();
+          card_recover();
 #ifdef CONFIG_MULTIDRIVE
 
           /* The addressed device is not on the new card: forget the command */
