@@ -107,12 +107,12 @@ void parallel_set_dir(parallel_dir_t direction);
 void fs_reset(void);
 uint8_t fs_byte_ready(void);
 uint8_t fs_read_byte(void);
-void fs_send_byte(uint8_t);
+void fs_send_byte(uint8_t byte, uint8_t atn_low);
 #else
 # define fs_reset()       do {} while (0)
 # define fs_byte_ready()  0
 # define fs_read_byte()   0
-# define fs_send_byte(x)  ((void)x)
+# define fs_send_byte(x, y) ((void)(x))
 #endif
 
 #endif

@@ -328,7 +328,7 @@ static uint8_t iec_putc(uint8_t data, const uint8_t with_eoi) {
       delay_us(14);     // Settle time, approximate
     }
   } else { // fast_serial
-    fs_send_byte(data); // releases DATA after the last bit
+    fs_send_byte(data, IEC_OBIT_DATA); // releases DATA after the last bit
   }
 
   /* DATA first: the computer can set ATN right after it took the byte */
@@ -401,7 +401,7 @@ static uint8_t iec_listen_handler(const uint8_t cmd) {
       if (iec_check_atn()) return 1;
     } while (!(iec_debounced() & IEC_BIT_CLOCK));
 
-    fs_send_byte(0x00);
+    fs_send_byte(0x00, IEC_OBIT_DATA);
   }
 
   while (1) {
