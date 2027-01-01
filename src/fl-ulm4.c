@@ -68,10 +68,9 @@ typedef struct {
 static bool u4_put(uint8_t b) {
   set_data(0);
   while (IEC_CLOCK) {
-    if (!IEC_ATN || check_keys()) {
-      set_data(1);
+    /* DATA stays low, it is the answer to ATN */
+    if (!IEC_ATN || check_keys())
       return true;
-    }
   }
   uload3_send_byte(b);
   return !IEC_ATN;
@@ -118,6 +117,15 @@ static uint8_t u4_image_type(void) {
   return D64_TYPE_NONE;
 }
 
+/* True after an error, which does not stay in the status */
+static bool u4_failed(void) {
+  if (current_error == 0)
+    return false;
+
+  set_error(ERROR_OK);
+  return true;
+}
+
 /* Read a sector into the buffer, true on error */
 static bool u4_read(u4_state_t *s, uint8_t track, uint8_t sector) {
   if (s->type == D64_TYPE_NONE)
@@ -125,14 +133,14 @@ static bool u4_read(u4_state_t *s, uint8_t track, uint8_t sector) {
 
   current_error = 0;
   read_sector(s->buf, current_part, track, sector);
-  return current_error != 0;
+  return u4_failed();
 }
 
 /* Write the buffer to track/sector, true on error */
 static bool u4_write(u4_state_t *s) {
   current_error = 0;
   write_sector(s->buf, current_part, s->track, s->sector);
-  return current_error != 0;
+  return u4_failed();
 }
 
 /* Follow the links of the last sector read, true at the end of the chain */
@@ -386,13 +394,8 @@ bool load_uload4(UNUSED_PARAMETER) {
 
   set_busy_led(0);
   set_dirty_led(0);
-  set_clock(1);
-  set_data(1);
+  loader_release_bus();
   free_buffer(s.buf);
-
-  /* do not leave a failed sector read in the status */
-  if (current_error != 0)
-    set_error(ERROR_OK);
 
   return true;
 }
