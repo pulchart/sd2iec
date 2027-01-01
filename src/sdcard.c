@@ -215,6 +215,13 @@ static void deselect_card(void) {
   spi_rx_byte();
 }
 
+/* The next command initialises the card again */
+static DRESULT card_error(void) {
+  deselect_card();
+  change_disk_state(DISK_OK, DISK_ERROR);
+  return RES_ERROR;
+}
+
 /* check if card in @drv is write protected */
 static uint8_t sd_wrprot(uint8_t drv) {
   (void)drv;
@@ -372,7 +379,7 @@ DSTATUS sd_initialize(BYTE drv) {
 #endif
 
  retry:
-  disk_state = DISK_ERROR;
+  change_disk_state(DISK_OK, DISK_ERROR);
   cardtype[drv] = CARD_MMCSD;
 
   /* send 80 clocks with SS high */
@@ -420,7 +427,7 @@ DSTATUS sd_initialize(BYTE drv) {
     deselect_card();
     if (((parameter >> 8) & 0x0f) != 0b0001)
       /* the card did not accept the voltage specs */
-      return STA_NOINIT | STA_NODISK;
+      return STA_NOINIT;
 
     /* do not check pattern echo because IIRC */
     /* some MMC cards would fail here */
@@ -478,7 +485,7 @@ DSTATUS sd_initialize(BYTE drv) {
   res = send_command(drv, CRC_ON_OFF, 1);
   deselect_card();
   if (res > 1)
-    return STA_NOINIT | STA_NODISK;
+    return STA_NOINIT;
 
   /* set block size to 512 */
   res = send_command(drv, SET_BLOCKLEN, 512);
@@ -487,7 +494,7 @@ DSTATUS sd_initialize(BYTE drv) {
     return STA_NOINIT;
 
   spi_set_speed(SPI_SPEED_FAST);
-  disk_state = DISK_OK;
+  change_disk_state(DISK_ERROR, DISK_OK);
 
   return sd_status(drv);
 }
@@ -530,16 +537,12 @@ DRESULT sd_read(BYTE drv, BYTE *buffer, DWORD sector, BYTE count) {
 
       /* fail if the command wasn't accepted */
       if (res != 0) {
-        deselect_card();
-        disk_state = DISK_ERROR;
-        return RES_ERROR;
+        return card_error();
       }
 
       /* wait for start block token */
       if (!expect_byte(0xfe)) {
-        deselect_card();
-        disk_state = DISK_ERROR;
-        return RES_ERROR;
+        return card_error();
       }
 
       /* transfer data */
@@ -589,7 +592,7 @@ DRESULT sd_read(BYTE drv, BYTE *buffer, DWORD sector, BYTE count) {
     deselect_card();
 
     if (errors >= CONFIG_SD_AUTO_RETRIES)
-      return RES_ERROR;
+      return card_error();
 
     buffer += 512;
   }
@@ -610,7 +613,7 @@ DRESULT disk_read(BYTE drv, BYTE *buffer, DWORD sector, BYTE count) __attribute_
  * starting at sector. Returns RES_ERROR if an error occured,
  * RES_WPRT if the card is currently write-protected or RES_OK
  * if successful. Up to SD_AUTO_RETRIES will be made if the card
- * signals a CRC error. If there were errors during the command
+ * signals a CRC error. If they fail or there were errors during the command
  * transmission disk_state will be set to DISK_ERROR and no retries
  * are made.
  */
@@ -640,9 +643,7 @@ DRESULT sd_write(BYTE drv, const BYTE *buffer, DWORD sector, BYTE count) {
 
       /* fail if the command wasn't accepted */
       if (res != 0) {
-        deselect_card();
-        disk_state = DISK_ERROR;
-        return RES_ERROR;
+        return card_error();
       }
 
       /* send data token */
@@ -691,9 +692,8 @@ DRESULT sd_write(BYTE drv, const BYTE *buffer, DWORD sector, BYTE count) {
     }
     deselect_card();
 
-    if (errors >= CONFIG_SD_AUTO_RETRIES) {
-      return RES_ERROR;
-    }
+    if (errors >= CONFIG_SD_AUTO_RETRIES)
+      return card_error();
 
     buffer += 512;
   }

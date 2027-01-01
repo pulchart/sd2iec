@@ -74,6 +74,7 @@
 #include "bus.h"
 #include "d64ops.h"
 #include "dirent.h"
+#include "diskio.h"
 #include "diskchange.h"
 #include "doscmd.h"
 #include "errormsg.h"
@@ -1939,9 +1940,10 @@ static uint8_t first_drive(uint8_t dev) {
  *
  * Leaves legacy mode active if there is no card or no configuration
  * file, or if reading it is switched off (XVA-) and not requested
- * (XVL). Clears load_req if the file was found.
+ * (XVL). Clears load_req if the file was found. Returns non-zero if
+ * it has no usable drive and the card must be mounted as without it.
  */
-static void md_load(uint8_t prev_address) {
+static uint8_t md_load(uint8_t prev_address) {
   FIL      fh;
   FRESULT  res;
   uint32_t pos;
@@ -1965,11 +1967,11 @@ static void md_load(uint8_t prev_address) {
   md_volumes = max_part;
 
   if (max_part == 0 || partition[0].fop != &fatops)
-    return;
+    return 0;
 
   if (load_req == MD_LOAD_NEVER ||
       (load_req == MD_LOAD_AUTO && (globalflags2 & MD_NOAUTO)))
-    return;
+    return 0;
 
   if (load_name) {
     part_fatfs(0)->cdir = 0;
@@ -1978,7 +1980,7 @@ static void md_load(uint8_t prev_address) {
     res = open_config(&fh);
   }
   if (res != FR_OK)
-    return;
+    return 0;
   load_req = MD_LOAD_AUTO;
   md_other_cfg = (load_name != NULL);
 
@@ -2073,10 +2075,9 @@ static void md_load(uint8_t prev_address) {
       break;
 
   if (i == MD_MAX_DEVICES) {
-    /* nothing usable configured, fall back to legacy mode */
+    /* nothing usable configured, md_init falls back to legacy mode */
     md_slots = 0;
-    fatops_init(0);
-    return;
+    return 1;
   }
 
   /* every device starts with its power-on message */
@@ -2098,6 +2099,7 @@ static void md_load(uint8_t prev_address) {
     for (i = 0; !md_dev[i].address; i++) ;
   md_cur       = i;
   current_part = md_dev[md_cur].cur_part;
+  return 0;
 }
 
 /**
@@ -2112,7 +2114,7 @@ void md_init(void) {
   uint8_t old_address[MD_MAX_DEVICES];
   uint8_t old_active = md_active;
   uint8_t prev_address = MD_CUR_ADDRESS;
-  uint8_t i;
+  uint8_t i, legacy;
 
   if (md_active) {
     /* an open file would go on in the image of another drive */
@@ -2123,7 +2125,16 @@ void md_init(void) {
   for (i = 0; i < MD_MAX_DEVICES; i++)
     old_address[i] = md_dev[i].address;
 
-  md_load(prev_address);
+  i = load_req;
+  legacy = md_load(prev_address);
+  if (disk_state == DISK_ERROR && max_part) {
+    /* A device can be missing now and would never get a command, try it again */
+    fatops_init(1);
+    load_req = i;
+    legacy = md_load(prev_address);
+  }
+  if (legacy && disk_state >= DISK_OK)                  // or the next command mounts the new card
+    fatops_init(0);
 
   md_device_lost = (md_find(prev_address) == MD_NO_DEVICE);
 

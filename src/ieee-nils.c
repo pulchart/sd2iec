@@ -73,8 +73,6 @@ volatile bool ieee488_TE75161;                  // direction set for ctrl lines
 volatile bool ieee488_ATN_received;             // ATN interrupt sets this to true
 
 
-#define PRESERVE_CURRENT_DIRECTORY      1
-#define CHANGE_TO_ROOT_DIRECTORY        0
 
 #define TE_LISTEN       0
 #define TE_TALK         1
@@ -885,16 +883,7 @@ void handle_ieee488(void) {
 void handle_card_changes(void) {
 #ifdef HAVE_HOTPLUG
   if (disk_state != DISK_OK) {
-    set_busy_led(1);
-    // If the disk was changed the buffer contents are useless
-    if (disk_state == DISK_CHANGED || disk_state == DISK_REMOVED) {
-      free_multiple_buffers(FMB_ALL);
-      // FIXME change_init();
-      filesystem_init(CHANGE_TO_ROOT_DIRECTORY);
-    } else {
-      // Disk state indicated an error, try to recover by initialising
-      filesystem_init(PRESERVE_CURRENT_DIRECTORY);
-    }
+    card_recover();
 #ifdef CONFIG_MULTIDRIVE
     // The addressed device is not on the new card: forget the
     // pending command and stop listening or talking for it

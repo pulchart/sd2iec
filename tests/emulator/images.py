@@ -94,8 +94,11 @@ class Image:
         entry[5:21] = name.encode().ljust(16, b"\xa0")
         entry[30:32] = len(used).to_bytes(2, "little")
 
-    def check(self):
-        """Fail unless the BAM matches the files of an image without GEOS files."""
+    def check(self, lost_space=False):
+        """Fail unless the BAM matches the files of an image without GEOS files.
+
+        lost_space: sectors without a file may be allocated.
+        """
         used = {*self.SYSTEM, *self.follow(self.DIRECTORY)}
         for name, (_, start) in self.files().items():
             chain = set(self.follow(start))
@@ -106,7 +109,8 @@ class Image:
             for sector in range(self.sectors[track]):
                 is_free = self.is_free(track, sector)
                 free += is_free
-                assert is_free == ((track, sector) not in used), \
+                in_file = (track, sector) in used
+                assert is_free != in_file or lost_space and not is_free, \
                     "wrong BAM bit for %d/%d" % (track, sector)
             if self.COUNTS:
                 assert self.bam(track)[0][0] == free, "wrong free count for track %d" % track

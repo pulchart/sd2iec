@@ -80,6 +80,7 @@ uint16_t d64_sectors_per_track(uint8_t part, uint8_t track);
 
 uint8_t d64_mount(path_t *path, uint8_t *name);
 void    d64_unmount(uint8_t part);
+void d64_flush(void);
 #ifdef CONFIG_CMD_DUPLICATE
 uint8_t d64_duplicate(uint8_t dst, uint8_t src);
 #endif

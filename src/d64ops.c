@@ -28,6 +28,7 @@
 #include "config.h"
 #include "buffers.h"
 #include "dirent.h"
+#include "diskio.h"
 #include "errormsg.h"
 #include "fatops.h"
 #include "multidrive.h"
@@ -494,19 +495,19 @@ static uint8_t clear_dir_sector(uint8_t part, uint8_t t, uint8_t s, uint8_t *dat
  * Returns 0 if successful, != 0 otherwise.
  */
 static uint8_t bam_buffer_flush(buffer_t *buf) {
-  uint8_t res;
+  uint8_t res = 0;
 
-  if (buf->mustflush && buf->pvt.bam.part < max_part) {
+  if (buf->mustflush && buf->pvt.bam.part < max_part)
     res = image_write(buf->pvt.bam.part,
                       sector_offset(buf->pvt.bam.part,
                                     buf->pvt.bam.track,
                                     buf->pvt.bam.sector),
                       buf->data, 256, 1);
-    buf->mustflush = 0;
 
-    return res;
-  } else
-    return 0;
+  /* after an error of the card it is written again later */
+  if (disk_state != DISK_ERROR)
+    buf->mustflush = 0;
+  return res;
 }
 
 /**
@@ -3181,6 +3182,14 @@ void d64_invalidate(void) {
   errorcache.mustflush = 0;
 }
 
+/* write the BAM buffers, they stay as they are after an error of the card */
+void d64_flush(void) {
+  if (bam_buffer)
+    bam_buffer_flush(bam_buffer);
+  if (bam_buffer2)
+    bam_buffer_flush(bam_buffer2);
+}
+
 /**
  * d64_unmount - unmount disk image
  * @part: partition number
@@ -3190,17 +3199,11 @@ void d64_invalidate(void) {
  */
 void d64_unmount(uint8_t part) {
   /* invalidate BAM buffers that point to the current partition */
-  if (bam_buffer) {
-    bam_buffer->cleanup(bam_buffer);
-    if (bam_buffer->pvt.bam.part == part)
-      bam_buffer->pvt.bam.part = 255;
-  }
-
-  if (bam_buffer2) {
-    bam_buffer2->cleanup(bam_buffer2);
-    if (bam_buffer2->pvt.bam.part == part)
-      bam_buffer2->pvt.bam.part = 255;
-  }
+  d64_flush();
+  if (bam_buffer && bam_buffer->pvt.bam.part == part)
+    bam_buffer->pvt.bam.part = 255;
+  if (bam_buffer2 && bam_buffer2->pvt.bam.part == part)
+    bam_buffer2->pvt.bam.part = 255;
 
   /* decrease BAM buffer refcounter - it can never be zero while a Dxx is mounted*/
   if (--bam_refcount == 0) {

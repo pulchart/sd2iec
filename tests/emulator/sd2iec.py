@@ -105,12 +105,16 @@ class EmulatorStopped(Exception):
 class Device:
     """The sd2iec and the computer. The time stands still between two calls."""
 
-    def __init__(self, card, eeprom, board):
+    def __init__(self, card, eeprom, board, fail=(0,), bad_sector=0, card_present=True):
         self.process = subprocess.Popen(
             [EMULATOR, FIRMWARE % board, card.path, eeprom] +
             ([COVERAGE] if COVERAGE and board == BOARD else []),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
         self.transfers = 0
+        self.fail_card(*fail)
+        self.bad_sector(bad_sector)
+        if not card_present:
+            self._do("card 0")
         self.run(6000)
 
     def close_power(self):
@@ -144,8 +148,17 @@ class Device:
         self._do("card %d" % present)
         self.run(1000)
 
-    def fail_card(self, reads):
-        self._do("sdfail %d" % reads)
+    def fail_card(self, reads, after=0, new_card=False):
+        """These reads of the card fail, after some that work, or because somebody changes the card."""
+        self._do("sdfail %d %d %d" % (reads, after, new_card))
+
+    def bad_sector(self, sector):
+        """The card can never read this sector."""
+        self._do("sdbad %d" % sector)
+
+    def mute_card(self, commands, new_card=False):
+        """The card does not answer these commands, then somebody may change it."""
+        self._do("sdmute %d %d" % (commands, new_card))
 
     def limit_writes(self, blocks, mode):
         """After that many blocks: WRITE_ERROR, WRITE_LOST or WRITE_OK.
@@ -313,15 +326,18 @@ class TestCase(unittest.TestCase):
             self.device.close_power()
             self.device = None
 
-    def start(self, files=None, board=BOARD):
-        """Power on, with a new card if files are given: {name: content}."""
+    def start(self, files=None, board=BOARD, **options):
+        """Power on, with a new card if files are given: {name: content}.
+
+        Options: fail=(reads, after) as for fail_card, bad_sector as for that, card_present=False.
+        """
         self.power_off()
         if board != BOARD and not os.path.exists(FIRMWARE % board):
             self.skipTest("there is no firmware for " + board)
         if files is not None:
             self.card = Card(os.path.join(self.directory, "card.img"), files,
                              self.MEGABYTES, self.FAT)
-        self.device = Device(self.card, self.eeprom, board)
+        self.device = Device(self.card, self.eeprom, board, **options)
         return self.device
 
     @contextlib.contextmanager

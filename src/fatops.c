@@ -51,6 +51,7 @@
 #include "ustring.h"
 #include "wrapops.h"
 #include "fatops.h"
+#include "filesystem.h"
 #include "multidrive.h"
 #include "lp.h"
 
@@ -871,7 +872,8 @@ static uint8_t fat_file_write(buffer_t *buf) {
       if(write_data(buf))
         return 1;
     }
-    res = f_lseek(&buf->pvt.fat.fh, f_size(&buf->pvt.fat.fh));
+    if (res == FR_OK)
+      res = f_lseek(&buf->pvt.fat.fh, f_size(&buf->pvt.fat.fh));
     if (res != FR_OK) {
       uart_putc('r');
       parse_error(res,1);
@@ -2562,7 +2564,13 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
  */
 void fatops_init(uint8_t preserve_path) {
   FRESULT res;
-  uint8_t realdrive,drive,part;
+  uint8_t realdrive,drive,part,failed = 0;
+
+  /* A change from now on is a new one, the drives set DISK_OK if they work */
+  if (disk_state != DISK_OK)
+    disk_state = DISK_ERROR;
+  else
+    f_flush();
 
   /* Every partition gets its own volume structure */
   for (part = 0; part < CONFIG_MAX_PARTITIONS; part++)
@@ -2577,6 +2585,11 @@ void fatops_init(uint8_t preserve_path) {
     /* Map drive numbers in just one place */
     realdrive = map_drive(drive);
     res=f_mount((realdrive * 16) + part, partition[max_part].fatfs);
+    if (res == FR_DISK_ERR && failed < 3) {
+      /* Try it again, or the next partition gets the number of this one */
+      failed++;
+      continue;
+    }
 
     if (!preserve_path)
       partition[max_part].current_dir.fat = 0;
@@ -2599,9 +2612,15 @@ void fatops_init(uint8_t preserve_path) {
   if (!preserve_path) {
     current_part = 0;
     display_current_part(0);
-    set_changelist(NULL, NULLSTRING);
     clear_previous_files(0xff); // clear '*' file
   }
+
+  /* the file of the swap list is not valid anymore */
+  set_changelist(NULL, NULLSTRING);
+
+  /* The card cannot be read, try it again with the next command */
+  if (failed && !max_part)
+    change_disk_state(DISK_OK, DISK_ERROR);
 
   /* Invalidate some caches */
   d64_invalidate();
@@ -2614,6 +2633,58 @@ void fatops_init(uint8_t preserve_path) {
   }
 #endif
 }
+
+#ifdef HAVE_HOTPLUG
+/* Initialise the cards after an error, returns non-zero if they must be mounted again */
+static uint8_t card_restart(void) {
+  uint8_t i;
+
+  /* no volume could be mounted */
+  if (!fatvol[0].fs_type)
+    return 1;
+
+  for (i = 0; i < MAX_DRIVES; i++)
+    if ((disk_initialize(map_drive(i)) & (STA_NOINIT | STA_NODISK)) == STA_NOINIT)
+      return 1;
+
+  if (disk_state != DISK_OK)
+    return 1;
+
+  /* A write that failed is done again, if it fails too with each command until it works */
+  f_flush();
+
+#ifdef CONFIG_MULTIDRIVE
+  md_device_lost = 0;
+#endif
+  return disk_state < DISK_OK;
+}
+
+/**
+ * card_recover - handle a card change or an error of the card
+ *
+ * Called before a command if disk_state is not DISK_OK. Volumes and
+ * images stay mounted after an error if the card can be initialised.
+ */
+void card_recover(void) {
+  uint8_t keep_dir;
+
+  set_busy_led(1);
+
+  if (disk_state != DISK_ERROR || card_restart()) {
+    do {
+      keep_dir = (disk_state == DISK_ERROR);
+      if (!keep_dir) {
+        /* If the disk was changed the buffer contents are useless */
+        free_multiple_buffers(FMB_ALL);
+        change_init();
+      }
+      filesystem_init(keep_dir);
+    } while (disk_state == DISK_CHANGED); // changed again meanwhile
+  }
+
+  update_leds();
+}
+#endif
 
 /**
  * image_unmount - generic unmounting function for images
@@ -2706,6 +2777,14 @@ uint8_t image_chdir(path_t *path, cbmdirent_t *dent) {
     /* confined to: like going up in the root dir, a no-op       */
     if (md_root_locked(path->part))
       return 0;
+
+    /* Stay in the image if it cannot be written completely */
+    free_multiple_buffers(FMB_DEV_USER_CLEAN);
+    d64_flush();
+    if (disk_state == DISK_ERROR) {
+      set_error(ERROR_WRITE_VERIFY);
+      return 1;
+    }
     return image_unmount(path->part);
   }
 

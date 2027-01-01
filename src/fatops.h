@@ -33,6 +33,7 @@
 
 /* API */
 void     fatops_init(uint8_t preserve_dir);
+void     card_recover(void);
 void     parse_error(FRESULT res, uint8_t readflag);
 void     pet2asc(uint8_t *buf);
 uint8_t  fat_delete(path_t *path, cbmdirent_t *dent);
