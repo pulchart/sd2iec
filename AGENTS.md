@@ -11,9 +11,15 @@
 - An error must set the error channel with `set_error`. A return value alone looks like success to the computer.
 - A new feature gets its own `CONFIG_` option, described in `configs/config-example`.
 
+## Working rules
+- Do not guess. Check a claim in the code, in `doc` or with a run before you write it down, and say what was not checked.
+- Fix the cause of a bug, not its effect. If that is not possible, say why.
+- Do not leave a bug you find for later. Fix it with a test, or ask if it is too large for the change.
+
 ## Tests
+- The tests must be reliable enough that nobody has to repeat them by hand. Fix a test that proves nothing, fails at random or passes without the code it is for.
 - A bug fix comes with a test that fails without it.
-- Take the expected result from the README or from a real drive, not from what the firmware does.
+- Take the expected result from the README, from `doc` or from a real drive, not from what the firmware does. If a fast loader works differently from its description in `doc`, say so in the test.
 - How to add a test is described in `tests/README.md`.
 
 ## Documentation

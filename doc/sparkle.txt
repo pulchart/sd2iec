@@ -164,7 +164,7 @@ chain are calculated using the following recipe:
     if next_sector >= number_of_sectors_on_current_track: // overflow
       next_sector = next_sector - number_of_sectors_on_current_track
 
-      if next_sector > 0 and (track < 18 or loader version >= 3.3):
+      if next_sector > 0 and (track < 18 or early loader version 3.3 of Aloft):
         next_sector = next_sector - 1
 
     while next_sector was already used:
