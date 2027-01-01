@@ -1965,6 +1965,11 @@ ar6_1581_send_byte:
         xsbi    _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_DATA  ; 1
         xcbi    _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK ; 1
 
+#if CONFIG_MCU_FREQ > 8000000
+        ;; the computer pulls DATA later, do not take the own high level for it
+        delay_us 9
+#endif
+
         sei
         ret
 
@@ -2547,7 +2552,11 @@ wof_put_byte:
 
         ;; bits 6, 7
         rcall   send_bits_to_clk_data
+#if CONFIG_MCU_FREQ > 8000000
+        delay_us 12, -16        ; until the computer pulls DATA
+#else
         delay_us 10, -16
+#endif
 
         ret
 #endif
