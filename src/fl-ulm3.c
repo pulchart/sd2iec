@@ -55,11 +55,12 @@ static uint8_t uload3_transferchain(uint8_t track, uint8_t sector, uint8_t savin
   }
 
   do {
-    /* read current sector */
+    /* read current sector, an error before must not count */
+    current_error = 0;
     read_sector(buf, current_part, track, sector);
     if (current_error != 0) {
       uload3_send_byte(0xff);
-      return 0;
+      break;
     }
 
     /* send number of bytes in sector */
@@ -83,8 +84,10 @@ static uint8_t uload3_transferchain(uint8_t track, uint8_t sector, uint8_t savin
       /* receive sector contents */
       for (;i<bytecount;i++) {
         int16_t tmp = uload3_get_byte();
-        if (tmp < 0)
+        if (tmp < 0) {
+          free_buffer(buf);
           return 1;
+        }
 
         buf->data[i+2] = tmp;
       }
@@ -93,7 +96,7 @@ static uint8_t uload3_transferchain(uint8_t track, uint8_t sector, uint8_t savin
       write_sector(buf, current_part, track, sector);
       if (current_error != 0) {
         uload3_send_byte(0xff);
-        return 0;
+        break;
       }
     } else {
       /* reading: send sector contents */
@@ -103,10 +106,12 @@ static uint8_t uload3_transferchain(uint8_t track, uint8_t sector, uint8_t savin
 
     track  = buf->data[0];
     sector = buf->data[1];
-  } while (track != 0);
+    /* ATN ends also a chain with a loop */
+  } while (track != 0 && IEC_ATN);
 
   /* send end marker */
-  uload3_send_byte(0);
+  if (current_error == 0)
+    uload3_send_byte(0);
 
   free_buffer(buf);
   return 0;
@@ -125,7 +130,8 @@ bool load_uload3(UNUSED_PARAMETER) {
   while (1) {
 #ifdef CONFIG_LCD_DISPLAY
     /* Idle until the C64 sends a command, keep the display scrolling */
-    set_data(1);
+    /* ATN may have ended a transfer, then DATA stays low as the answer */
+    set_data(IEC_ATN);
     set_clock(0);
     while (IEC_DATA && IEC_ATN)
       DS_TICK();
