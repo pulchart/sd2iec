@@ -329,7 +329,8 @@ actual lines used differ between loader revisions:
 >= 2.2 |  DATA |  CLK  |
 
 In the >= 2.2 revisions the host acknowledges eof1 by setting ATN and
-releases it again as acknowledgement for eof2.
+releases it again as acknowledgement for eof2. Except for the first
+bundle it also sets CLK and DATA for a moment when it sets ATN.
 
 The 2.1 revision doesn't acknowledge eof1 but only eof2 by setting ATN
 for 21us.

@@ -247,7 +247,7 @@ static uint8_t load_drivecode(void) {
   set_clock(0);
   set_data(0);
 
-  if (wait_atn_low(1000))
+  if (wait_atn_low())
     return 1; // timed out
 
   ATOMIC_BLOCK( ATOMIC_FORCEON ) {
@@ -522,7 +522,7 @@ static uint8_t load_file(session_t *s, uint8_t file) {
 
       if (detected_loader == FL_BITFIRE_01) {
         /* 0.1 sends an ATN low pulse instead of the shifted first byte */
-        if (wait_atn_low(1000))
+        if (wait_atn_low())
           return 1; // timeout
         while (!IEC_ATN);
       }
@@ -543,7 +543,8 @@ static uint8_t load_file(session_t *s, uint8_t file) {
       }
 
       /* clocked_write_byte() exits with the last bitpair not yet ackowledged */
-      while (!IEC_ATN);
+      if (wait_atn_high())
+        return 1; // timeout
 
       set_clock(1);
       set_data(0);
@@ -619,7 +620,8 @@ bool load_bitfire(uint8_t proto) {
     goto exit;
 
   /* wait for >= 0.7 to release ATN */
-  while (!IEC_ATN);
+  if (wait_atn_high())
+    goto exit; // timeout
 
   while (true) {
     set_clock(1);
@@ -649,11 +651,11 @@ bool load_bitfire(uint8_t proto) {
         set_clock(0); // disk changed
 
         while (IEC_ATN);
-        while (!IEC_ATN);
+        if (wait_atn_high())
+          goto exit; // timeout
         if (detected_loader == FL_BITFIRE_03) { // 0.3: two pulses
-          if (wait_atn_low(10))
+          if (wait_atn_low() || wait_atn_high())
             goto exit; // probably host reset
-          while (!IEC_ATN);
         }
       }
     }

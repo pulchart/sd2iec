@@ -155,15 +155,21 @@ static const PROGMEM uint8_t encoding_v2[] = {
 static uint8_t send_block(session_t *s) {
   uint16_t i;
   uint8_t  b, cs, cs_ok;
+  uint8_t  v21 = detected_loader == FL_SPINDLE_21;
 
   while (true) {
-    set_clock(detected_loader == FL_SPINDLE_21);
-    set_data(detected_loader != FL_SPINDLE_21);
+    set_clock(v21);
+    set_data(!v21);
 
     while (IEC_ATN); // This can stall for a long time, so no timeout
     set_busy_led(1);
 
     ATOMIC_BLOCK( ATOMIC_FORCEON ) {
+      /* 2.1: only the KERNAL pulls CLOCK here, the computer was reset */
+      while (!IEC_ATN)
+        if (v21 && !IEC_CLOCK)
+          return 1;
+
       for (i = 0, cs = 0; i <= 0x100; i++) {
         if (i < 0x100) {
           b = s->buf->data[i];
@@ -177,14 +183,17 @@ static uint8_t send_block(session_t *s) {
       }
 
       /* clocked_write_byte() exits with the last bitpair not yet ackowledged */
-      while (!IEC_ATN);
+      if (wait_atn_high())
+        return 1; // timeout
 
       set_clock(1);
       set_data(1);
 
       /* wait for host acknowledge, an interrupt would take longer than the timeout */
       start_timeout(10);
-      while (!(iec_bus_read() & (IEC_BIT_CLOCK|IEC_BIT_DATA)));
+      while (!((b = iec_bus_read()) & (IEC_BIT_CLOCK|IEC_BIT_DATA)))
+        if (!(b & IEC_BIT_ATN))
+          return 1; // host reset
       cs_ok = !has_timed_out();
     }
 
@@ -206,6 +215,7 @@ static uint8_t send_block(session_t *s) {
 static void load_spindle_v2(session_t *s) {
   uint8_t i;
   uint8_t sector;
+  bool    maybe_reset = true; // always with 2.1, it only sends a short pulse
 
   while (true) {
     sector = 0;
@@ -229,12 +239,20 @@ static void load_spindle_v2(session_t *s) {
         set_clock(0);
         set_data(0);
 
-        while (IEC_ATN); // can stall for a long time, so no timeout
-        while (!IEC_ATN) {
+        while (IEC_ATN) // can stall for a long time, so no timeout
+          if (!maybe_reset)
+            return; // the host holds ATN since it pulled DATA, it was reset
+
+        if (maybe_reset) {
+          /* the KERNAL waits forever, the host only for a moment */
+          if (wait_atn_high())
+            return;
+        } else {
           /* "Expand" prompts for disk change before acknowledging EOF2. */
           /* Call check_keys() here so the LED confirmation blink works. */
-          if (check_keys())
-            return;
+          while (!IEC_ATN)
+            if (check_keys())
+              return;
         }
 
         set_clock(1);
@@ -242,9 +260,8 @@ static void load_spindle_v2(session_t *s) {
 
         /* This reset detection unfortunately doesn't work with 2.1, because  */
         /* the host always releases both CLK and DATA after EOF2 acknowledge. */
-        /* So with this version a reset during EOF1 might result in a hang in */
-        /* send_block() later, which then requires a second reset to solve.   */
-        if (detected_loader != FL_NONE && detected_loader != FL_SPINDLE_21) {
+        /* So with this version send_block() detects it at the next ATN.      */
+        if (detected_loader != FL_SPINDLE_21) {
           delay_us(2);
           if (IEC_DATA)
             return; // host reset
@@ -322,7 +339,7 @@ static void load_spindle_v2(session_t *s) {
         set_clock(0);
         set_data(0);
 
-        wait_atn_low(1000); // wait for acknowledge
+        wait_atn_low(); // wait for acknowledge
         /* the original loader now waits for ATN release, but we don't */
 
         return;
@@ -341,8 +358,15 @@ static void load_spindle_v2(session_t *s) {
     if (s->next_cmd[0] & CMD2_EOF1) {
       if (detected_loader != FL_SPINDLE_21) {
         set_data(0);
-        if (wait_atn_low(2000))
+        if (wait_bus(IEC_BIT_ATN, IEC_BIT_ATN, 200))
           return; // timeout
+
+        /* The host pulls DATA too, except for the first bundle. */
+        /* The KERNAL never does, so it may be a reset if not.    */
+        set_data(1);
+        delay_us(2);
+        maybe_reset = IEC_DATA;
+        set_data(0);
       } else { // 2.1
         set_clock(0);
       }
@@ -370,7 +394,7 @@ static uint8_t receive_job_no(void) {
       b = b << 1 | !IEC_CLOCK;
       set_data(0);
 
-      if (wait_atn_low(1000))
+      if (wait_atn_low())
         return 0x80; // timeout
     }
   }
@@ -475,7 +499,8 @@ static uint8_t send_units(session_t *s, uint8_t pos, bool pp) {
       } while (unit_len > 0);
 
       /* clocked_write_byte() exits with the last bitpair not yet ackowledged */
-      while (!IEC_ATN);
+      if (wait_atn_high())
+        return 1; // timeout
 
       unit_len = pos > 1 ? data[--pos] : 0;
 
@@ -485,7 +510,7 @@ static uint8_t send_units(session_t *s, uint8_t pos, bool pp) {
       set_data(unit_len == 0 && pp && (s->next_cmd[0] & CMD3_NEWJOB));
     }
 
-    if (wait_atn_low(1000))
+    if (wait_atn_low())
       return 1; // timeout
 
     set_data(0);
@@ -505,7 +530,7 @@ static void load_spindle_v3(session_t *s) {
 
   set_data(0);
 
-  if (wait_atn_low(1000))
+  if (wait_atn_low())
     return; // timeout
 
   while (true) {
@@ -572,7 +597,7 @@ cmd_loop:
             /* will run into the else branch, below. The job number is    */
             /* 7 bits, but as of 3.1 the t/s table only holds 64 entries. */
 
-            if (wait_atn_low(1000)) // make sure the host has set ATN
+            if (wait_atn_low()) // make sure the host has set ATN
               return; // timeout
 
             job = receive_job_no();

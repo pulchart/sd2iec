@@ -86,7 +86,7 @@ static uint8_t get_byte_1bit(void) {
       set_data(0);
     }
 
-    if (wait_atn_low(1000))
+    if (wait_atn_low())
       return 0; // timeout
   }
 
@@ -197,27 +197,29 @@ static uint8_t load_dir(session_t* s, uint8_t disk_id) {
 /* of the t/s protocol, that's why the start offset p is a parameter.  */
 static uint8_t send_block(uint8_t *data, uint8_t p, uint16_t *crc) {
   /* make sure the host is ready */
-  if (wait_atn_low(1000))
+  if (wait_atn_low())
     return 1; // timed out
 
   ATOMIC_BLOCK( ATOMIC_FORCEON ) {
     set_data(1); // we're ready
+    block_start = IEC_BIT_ATN | IEC_BIT_CLOCK | IEC_BIT_DATA;
 
     do {
-      if (clocked_write_byte(data[p], NULL, 4000)) // 4s timeout
+      /* not longer, a command soon after a reset must not come within the block */
+      if (clocked_write_byte(data[p], NULL, 1900))
         return 1;
       if (crc != NULL && p > 1)
         *crc = crc16_update(*crc, data[p]);
     } while (p++ != (data[0] != 0 ? 0xff : data[1]));
 
     /* clocked_write_byte() exits with the last bitpair not yet ackowledged */
-    while (!IEC_ATN);
+    p = wait_atn_high(); // timed out?
 
     set_clock(1);
     set_data(0); // busy
   }
 
-  return 0;
+  return p;
 }
 
 /* send file starting at sector referenced by the first two bytes in s->buf */

@@ -4,6 +4,8 @@ The emulator plays the program on the computer as in doc/krills-loader.txt. Not 
 bytes in a block is one less in the versions up to 146 and one more in the last block of the later ones.
 """
 
+import itertools
+
 from boards import needs
 from images import D64
 from loader import ATN, CLOCK, DATA, Bits, around, drive_code
@@ -101,6 +103,7 @@ class Krill(Demo):
         result, index = b"", 0
         while True:
             self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
+            self.dev.run(self.pause)
             first = self.receive_bytes(1)[0]
             if first in (0xff, 0xfe if self.old else 0):
                 self.dev.bus(self.step("p0") + self.step("p%d" % self.idle))
@@ -154,6 +157,49 @@ class Krill(Demo):
         self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
         self.receive_bytes(100)
         self.given_up()
+
+    @each("58", "146", "146 (resend)", "159", "164", "184", "186", "192")
+    def test_krill_pause(self, version):
+        """Krill's loader {} waits for a computer that takes a block late."""
+        self.version, self.number, self.pause = version, int(version[:3]), 3000
+        self.dev = self.start(self.FILES)
+        self.install()
+        self.check("LONG")
+
+    @each("58", "146", "146 (resend)", "159", "164", "184", "186", "192")
+    def test_krill_reset(self, version):
+        """A reset of the computer ends Krill's loader {}, wherever it comes."""
+        self.FILES = {**self.FILES, "LONG": bytes(5000)}    # the drive holds both lines
+        self.version, self.number = version, int(version[:3])
+        self.dev = self.start(self.FILES)
+        counts = (0, 0), (100, 0), (101, 0), (253, 0), (253, 1), (253, 2), (253, 3), (254, 0)
+        for start, (count, edges) in itertools.product(self.STARTS, counts):    # bytes and edges of the next
+            self.install()
+            self.ask("LONG"[:self.length])
+            self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
+            self.receive_bytes(2 + count)
+            self.edges(edges)
+            self.reset(*start, (count, edges))
+
+    @each("58", "146", "159", "164", "184", "186", "192")
+    def test_krill_reset_end(self, version):
+        """A reset at the end of a file ends Krill's loader {}, also in the status byte and after it."""
+        self.version, self.number = version, int(version)
+        self.dev = self.start(self.FILES)
+        # edges of ATN in the status byte, the last two are for the end of the file and for the next request
+        for start, edges in itertools.product(self.STARTS, range(8)):
+            self.install()
+            self.ask("A1 NAME")
+            self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
+            self.assertEqual(self.receive_bytes(3)[2:], self.FILES["A1 NAME"])
+            self.dev.bus(self.step("p0") + (self.step("p%d" % ATN) if not self.old else []))
+            self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
+            self.edges(min(edges, 6))
+            if edges > 5:
+                self.dev.bus(["p%d" % (ATN | CLOCK | DATA)])        # it is idle
+            if edges > 6:
+                self.dev.run(3000)
+            self.reset(*start, "%d edges" % edges)
 
     @each("58", "146", "164", "184", "186", "192")
     def test_krill_image(self, version):
@@ -273,6 +319,17 @@ class Krill(Demo):
         self.uninstall()
         self.assertEqual(self.dev.load(8, "B253 NAME"), data(100, 77))
         self.assertEqual(self.dev.load(8, "C254 NAME"), self.FILES["C254 NAME"])
+
+    def test_krill_save_reset(self):
+        """A reset of the computer ends Krill's loader 186 also while it gets code to save."""
+        self.version, self.number = "186", 186
+        self.dev = self.start(self.FILES)
+        start = bytes(0x25) + drive_code(0xf923, before=bytes(0x25))
+        for reset, count in itertools.product(self.STARTS, range(37, 42)):
+            self.install()
+            self.dev.bus(["l%d" % CLOCK, *self.step("p%d" % (ATN | CLOCK)), "l%d" % DATA])
+            self.drive_out((start + b"\x9c\xff")[:count])
+            self.reset(*reset, count)
 
     @each("a directory", "a D64")
     def test_krill_save_old(self, place):

@@ -4,6 +4,7 @@ They do not use the directory of the disk, each has its own layout. The tests bu
 play the program on the computer, both from the files in doc.
 """
 
+import itertools
 import random
 
 from boards import needs
@@ -23,6 +24,8 @@ class Demo(LoaderTest):
     """ATN is the clock for two bits on CLOCK and DATA."""
 
     BITS = Bits(around((0, 1, 2, 3), 0), (0, 2, 4, 6), (1, 3, 5, 7), inverted=False)
+
+    pause = 0       # ms, the computer does something else before it takes a block, ATN is low
 
     def clock_in(self, count, bits=BITS):
         """Receive bytes, ATN stays low after the last."""
@@ -55,6 +58,46 @@ class Demo(LoaderTest):
         lines = self.dev.bus([*self.step("p%d" % (atn and ATN | CLOCK), us=300), "r"])
         self.assertEqual(lines[0], 0 if atn else ATN | DATA | CLOCK)
         self.assertStatus(self.dev.status(8), 0)            # ATN stays low until then
+
+    STARTS = (False, False), (False, True), (True, True)    # C128, button: SYS 64738 or one of the computers
+
+    def reset(self, c128, button, place, present=True):
+        """The computer is reset and the KERNAL calls the drive, it must not wait forever.
+
+        The times are from VICE. A C128 calls the drive when it starts, a C64 with the first LOAD.
+        button: it pulls all lines, SYS 64738 does not. present: the first call must find the drive.
+        """
+        if button:
+            self.dev.bus(["p%d" % (ATN | CLOCK | DATA)])
+            self.dev.run(207 if c128 else 200)
+        self.dev.bus(["p0", "m", "t66"])
+        self.dev.run(949 if c128 else 0)
+        self.dev.bus(["p%d" % CLOCK])
+        self.dev.run(558 if c128 else 2500)
+        answer = self.dev.bus(["p%d" % (ATN | CLOCK), "m", "t1100", "r", "p%d" % ATN])[0] & DATA == 0
+        self.assertTrue(answer or c128 or not present, place)   # a C128 starts also without a drive
+        for _ in range(40):                                 # the KERNAL has no limit here
+            if self.dev.bus(["r"])[0] & DATA:
+                break
+            self.dev.run(100)
+        else:
+            self.fail("the %s waits forever, %s" % ("C128" if c128 else "C64", place))
+        self.dev.bus(["p0"])
+        self.dev.run(2600)
+        self.assertStatus(self.dev.status(8), 0)
+
+    def edges(self, count):
+        """The computer changes ATN so many times and does not look at the data."""
+        for i in range(count):
+            self.dev.bus(self.step("p%d" % (ATN * (i % 2))))
+
+    def reset_in_block(self, start, size):
+        """The reset comes after each bit pair of a byte, also of the last. start() begins a block of this size."""
+        for (c128, button), count in itertools.product(self.STARTS, (8, 9, 10, 11, *range(4 * size - 3, 4 * size + 1))):
+            start()
+            self.clock_in(count // 4)
+            self.edges(count % 4)
+            self.reset(c128, button, count)
 
     def abort(self):
         """The computer stops in the middle of a block, the drive ends the loader after a while."""
@@ -104,10 +147,33 @@ class Booze(Demo):
         result, track = b"", 1
         while track:
             self.dev.bus(["p%d" % ATN, "h%d" % DATA])
+            self.dev.run(self.pause)
             track, last = self.clock_in(2)
             result += self.clock_in(254 if track else last - 1)
             self.dev.bus(self.step("p0"))
         return result
+
+    def test_booze_pause(self):
+        """BoozeLoader waits for a computer that takes a block late."""
+        self.pause = 3000
+        self.insert(self.disk(1, 9))
+        self.upload(0x0c48, 0x0373)
+        self.dev.run(100)
+        self.request(2)
+        self.assertEqual(self.file(), self.FILES[2])
+
+    def test_booze_reset(self):
+        """A reset of the computer ends BoozeLoader, wherever it comes."""
+        self.FILES = [bytes(len(content)) for content in self.FILES]    # the drive holds both lines
+        self.insert(self.disk(1, 9))
+
+        def start():
+            self.upload(0x0c48, 0x0373)
+            self.dev.run(100)
+            self.request(2)
+            self.dev.bus(["h%d" % DATA])
+
+        self.reset_in_block(start, 256)
 
     @each(("the start code", 9), ("the start code", 12), ("an uploaded loader", 6))
     def test_booze(self, code, table):
@@ -286,7 +352,7 @@ class Bitfire(Demo):
         self.dev.bus(["p0"])
 
     def command(self, byte):
-        self.dev.bus(["h%d" % (CLOCK | DATA)])
+        self.dev.bus(["h%d" % (CLOCK | DATA), "m", "t5"])    # as fast as a computer can be
         if self.version == "0.1":
             self.dev.bus(self.step("p%d" % ATN) + self.step("p0"))
         self.clock_out((byte,), self.clock, self.line, self.low_is_1)
@@ -358,12 +424,40 @@ class Bitfire(Demo):
         self.load(3)
         self.command(0xff)                                  # the end
         self.end()
+        self.start_block()
+        self.abort()
+
+    def start_block(self):
         self.install()
         self.command(3)
         self.dev.bus(["l%d" % CLOCK, *self.step()])
-        if version == "0.1":
+        if self.version == "0.1":
             self.dev.bus(self.step("p%d" % ATN))
-        self.abort()
+
+    @each(*BITFIRE)
+    def test_bitfire_reset(self, version):
+        """A reset of the computer ends Bitfire {}."""
+        self.version = version
+        self.FILES = [bytes(len(content)) for content in self.FILES]    # the drive holds both lines
+        self.insert(self.disk(0xf1))
+        size = 256 - (sum(map(len, self.FILES[:3])) % 256 if version >= "1" else 0)     # the rest of its first sector
+        self.reset_in_block(self.start_block, len(BITFIRE[version][3].split()) + 1 + size)
+
+    @each("0.1", "0.3")
+    def test_bitfire_change_reset(self, version):
+        """A reset of the computer ends Bitfire {} also when it has asked for a disk."""
+        self.version = version
+        for start, edges in itertools.product(self.STARTS, range(5)):
+            self.insert(self.disk(0xf1), self.disk(0xf2))
+            self.install()
+            self.command(0xf2)
+            self.dev.run(300)
+            self.dev.press(NEXT)
+            for i in range(edges):
+                self.dev.bus(self.step("p%d" % (ATN * (1 - i % 2))))
+            # if the reset looks like the last pulse, the device waits for a command until the KERNAL calls
+            last = (1 if version == "0.1" else 3) - start[1]
+            self.reset(*start, edges, present=edges not in (last, last + 1))
 
 
 def swap(byte, *pairs):
@@ -399,6 +493,7 @@ class Sparkle(Demo):
 
     # the bundles in blocks, the last ones are behind the directory
     BUNDLES = 1, 2, 5, 200, 170, 3
+    empty = False                                           # with 0 the drive holds both lines
 
     def disk(self, number, following):
         """A disk with the bundles, following: the number of the next disk or None."""
@@ -408,7 +503,7 @@ class Sparkle(Demo):
         for track in range(1, 36):
             if track != 18:
                 for sector in range(SECTORS[track]):
-                    image.sector(track, sector)[:] = seed.randbytes(256)
+                    image.sector(track, sector)[:] = bytes(256) if self.empty else seed.randbytes(256)
         blocks, places = [], []                             # places: track, first sector, sectors left
         for place in self.sectors(interleave):
             blocks.append(place[:2])
@@ -491,8 +586,9 @@ class Sparkle(Demo):
     def block(self, low=ATN):
         """Receive a block, ATN is low before and after."""
         self.dev.bus([*self.step("p%d" % low), "l%d" % CLOCK])
+        self.dev.run(self.pause)
         result = self.clock_in(256)
-        self.dev.bus(self.step("p0") + self.step("p%d" % (ATN | (CLOCK | DATA if self.version >= "2" else 0))))
+        self.dev.bus(self.step("p0") + self.step("p%d" % (ATN | (CLOCK | DATA if self.version >= "1.5" else 0))))
         return result
 
     def check(self, at, pointer=None):
@@ -505,11 +601,12 @@ class Sparkle(Demo):
             expected[0x100 - self.size_at] = self.code(pointer)
         self.assertEqual(self.block(), expected, "block %d" % at)
 
-    def request(self, byte):
-        """Ask for a bundle, CLOCK stays low and is the clock then, ATN is the data."""
+    def request(self, byte, pause=0):
+        """Ask for a bundle, CLOCK stays low and is the clock then, ATN is the data. pause: ms before the first bit."""
         if self.version == "2.0 (early)":
             byte ^= 0xff
         self.dev.bus([*self.step("p%d" % (ATN | CLOCK)), "l%d" % DATA, *self.step()])
+        self.dev.run(pause)
         self.clock_out((byte,), CLOCK, ATN, start=1)
         self.dev.bus(self.step("p%d" % (ATN | CLOCK)))
 
@@ -562,11 +659,53 @@ class Sparkle(Demo):
         self.inserted = 1
         self.check(0)
         self.check(1)
+        self.request(0x81)                                  # CLOCK stays low, so the first bundle is not sent
+        self.dev.run(300)
+        self.dev.press(NEXT)
+        self.inserted = 0
+        self.request(3, pause=3000)                         # like Aloft, only this request may be late
+        self.check(self.starts[3], 0x80 + 3)
         self.request(0xff)                                  # the end
         self.end(ATN)
+        self.start_block()
+        self.abort()
+
+    def start_block(self):
         self.install()
         self.dev.bus([*self.step("p%d" % ATN), "l%d" % CLOCK])
-        self.abort()
+
+    @each("1.0", "1.5", "2.0", "2.1", "3.2", "3.4")
+    def test_sparkle_pause(self, version):
+        """Sparkle {} waits for a computer that takes a block late."""
+        self.version, self.pause = version, 3000
+        self.insert_disks()
+        self.install()
+        for at in range(3):
+            self.check(at)
+
+    @each("1.0", "1.5", "2.0", "2.1", "3.2", "3.4")
+    def test_sparkle_reset(self, version):
+        """A reset of the computer ends Sparkle {}."""
+        self.version, self.empty = version, True
+        self.insert_disks()
+        self.reset_in_block(self.start_block, 256)
+
+    @each("2.0", "2.1", "3.2", "3.4")
+    def test_sparkle_save_reset(self, version):
+        """A reset of the computer ends Sparkle {} also after it has saved."""
+        self.version = version
+        for start, place in itertools.product(self.STARTS, ("saved", "idle", "request")):
+            self.insert_disks(saver=True)
+            self.install()
+            self.check(0)
+            self.request(0x7e)
+            self.check(self.starts[-2], 0x80 + 0x7e)
+            self.request(0)
+            if place == "idle":
+                self.dev.run(300)
+            elif place == "request":
+                self.dev.bus([*self.step("p%d" % (ATN | CLOCK)), "l%d" % DATA, *self.step()])
+            self.reset(*start, place)
 
     @each("2.0", "2.1", "3.2", "3.4")
     def test_sparkle_save(self, version):
@@ -642,13 +781,19 @@ class Spindle2(Demo):
         first[0xf7:] = b"".join(ids) + command(self.STREAM[0][0] & ~self.START, self.STREAM[0][1])
         return image
 
-    def bundle(self):
-        """Wait for a new bundle: the drive has all blocks of the last, then it is ready for the next."""
+    def bundle(self, first=False, wait=0):
+        """Wait for a new bundle: the drive has all blocks of the last, then it is ready for the next.
+
+        The program on the computer pulls all lines for a moment, but only ATN for the first bundle. It may
+        wait longer, while it asks for a disk.
+        """
         if self.version == "2.1":
             self.dev.bus(["l%d" % CLOCK, "l%d" % DATA, *self.step(), *self.step("p%d" % ATN, us=21), *self.step("p0")])
         else:
-            self.dev.bus(["l%d" % DATA, *self.step("p%d" % ATN), "l%d" % CLOCK, *self.step(), *self.step("p%d" % DATA),
-                          *self.step("p0")])
+            self.dev.bus(["l%d" % DATA, *self.step("p%d" % (ATN if first else ATN | CLOCK | DATA), us=750),
+                          "p%d" % ATN, "l%d" % CLOCK])
+            self.dev.run(wait)
+            self.dev.bus([*self.step(), *self.step("p%d" % (CLOCK | DATA), us=27), *self.step("p0")])
 
     def block(self, good=True):
         """Receive a block and its checksum."""
@@ -668,13 +813,46 @@ class Spindle2(Demo):
         self.insert(image)
         self.start_code(0x0205, 0xe438, 0x12, 2)
         self.dev.run(100)
-        self.bundle()
+        self.bundle(first=True)
         first, second = [image.sector(*place) for _, *place in self.blocks[:2]]
         for _ in range(2000):                               # the interrupt hits about one of 600
             self.dev.transfers = 0
             self.assertEqual(self.block(good=False), first)
         self.assertEqual(self.block(), first)
         self.assertEqual(self.block(), second)
+
+    @each(("2.1", 0x889e), ("2.2", 0xd126), ("2.3", 0x7ee2))
+    def test_spindle_reset(self, version, crc):
+        """A reset of the computer ends Spindle {}, wherever it comes."""
+        self.version, self.crc = version, crc
+        image = self.disk(1, 2)
+        starts = [i for i, (start, *_) in enumerate(self.blocks) if start]
+        places = "bundle", "acknowledge", "pause", "block", 1, 2, 3, "last bit", "checksum"
+        for start, place in itertools.product(self.STARTS, places):
+            self.insert(image)
+            self.start_code(0x0205, 0xe438, 0x12, 2)
+            self.dev.run(100)
+            if version != "2.1":
+                self.bundle(first=True)
+            for i, (_, *sector) in enumerate(self.blocks[:starts[2] - 1 if place == "last bit" else starts[1]]):
+                if i == starts[1]:
+                    self.bundle()
+                self.assertEqual(self.block(), image.sector(*sector))
+            if place == "pause":                            # the device waits for the next bundle
+                self.dev.run(300)
+            elif place == "acknowledge":                    # the computer has just seen the end of the bundle
+                self.dev.bus(["l%d" % DATA, "p%d" % (ATN if version == "2.1" else ATN | CLOCK | DATA), "m", "t100"])
+            elif place != "bundle":
+                if place != "last bit":                    # of the last block before the device waits
+                    self.bundle()
+                self.dev.bus(["l%d" % (DATA if version == "2.1" else CLOCK), *self.step("p%d" % ATN)])
+                self.clock_in(100 if place == "block" else 257 if isinstance(place, str) else 256, self.BITS2)
+                self.edges(place if isinstance(place, int) else 0)
+            if place == "checksum":                         # the reset comes while the computer tells if it is good
+                self.dev.bus(self.step("p%d" % (CLOCK | DATA), us=18))
+            # after a good block the device waits for the next, the first call of the KERNAL starts it
+            self.reset(*start, place, present=place != "checksum" or start[1] or version == "2.1")
+            self.dev.close(8, 2)
 
     @each(("2.1", 0x889e), ("2.2", 0xd126), ("2.3", 0x7ee2), ("2.3 (own code)", 0x7ee2))
     def test_spindle(self, version, crc):
@@ -687,7 +865,7 @@ class Spindle2(Demo):
         for number, image in enumerate(images):
             for i, (start, *place) in enumerate(self.blocks):
                 if start and (i or number or self.version != "2.1"):
-                    self.bundle()
+                    self.bundle(first=not i and not number, wait=0 if i or not number else 3000)
                 if i in (1, 7):                             # a bad checksum, it comes again
                     self.block(good=False)
                 self.assertEqual(self.block(), image.sector(*place), place)
@@ -700,7 +878,7 @@ class Spindle2(Demo):
         self.start_code(0x0205, 0xe438, 0x12, 2)
         self.dev.run(100)
         if self.version != "2.1":
-            self.bundle()
+            self.bundle(first=True)
         self.dev.bus(["l%d" % (DATA if self.version == "2.1" else CLOCK), *self.step("p%d" % ATN)])
         self.abort()
 
@@ -824,3 +1002,17 @@ class Spindle3(Demo):
         self.part(0)
         self.dev.bus(["h%d" % DATA])                        # a reset of the computer
         self.end()
+
+    def test_spindle3_reset(self):
+        """A reset of the computer ends Spindle 3.x."""
+        self.insert(self.disk(1, 2))
+
+        def start():
+            self.start_code(0x0205, 0x6027, 0x12, 2)
+            self.dev.bus(["p%d" % (ATN | CLOCK)])
+            self.dev.run(100)
+            self.empty(more=True)
+            self.unit()
+            self.dev.bus(["p%d" % (ATN | CLOCK), "h%d" % DATA, *self.step("p%d" % (DATA | CLOCK), us=48)])
+
+        self.reset_in_block(start, 1 + len(self.parts[0][0][1]))
