@@ -1152,6 +1152,8 @@ static int send_byte(uint8_t byte, int eoi) {
   pull(CLK);
   sleep_us(40);
   for (int i = 0; i < 8; i++, byte >>= 1) {
+    if (!(iec_lines() & DATA))          /* $ED66 of the C64 KERNAL */
+      return fail("framing error");
     if (!(byte & 1))
       pull(DATA);
     sleep_us(70);
@@ -1161,7 +1163,7 @@ static int send_byte(uint8_t byte, int eoi) {
     release(DATA);
     sleep_us(10);
   }
-  if (!wait_line(DATA, 0, 20000))
+  if (!wait_line(DATA, 0, 1000))
     return fail("byte not acknowledged");
   return 0;
 }
@@ -1187,14 +1189,14 @@ static int address(uint8_t cmd, uint8_t secondary) {
   return send_byte(cmd, 0) || send_byte(secondary, 0) ? -1 : 0;
 }
 
-/* UNLISTEN or UNTALK. The device can miss it while it cleans up after the */
-/* last byte, the KERNAL ignores that too.                                 */
+/* UNLISTEN or UNTALK, the KERNAL reports in ST if it fails */
 static void end_transfer(uint8_t cmd) {
   const char *error = bus_error;
 
   attention();
   send_byte(cmd, 0);
-  bus_error = error;
+  if (error)
+    bus_error = error;
   sleep_us(40);
   release(ATN);
   sleep_us(20);

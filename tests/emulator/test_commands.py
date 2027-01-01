@@ -78,6 +78,14 @@ class Commands(TestCase):
         dev.close(8, 2)
         self.assertEqual(data, DATA)
 
+    def test_read_bytes_in_d64(self):
+        """GET# reads a file in a D64 byte by byte, also while the device loads the next sector."""
+        dev = self.start({"DISK.D64": D64()})
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        self.assertStatus(dev.save(8, "FILE", DATA), 0)
+        dev.open(8, 2, "FILE,P,R")
+        self.assertEqual(b"".join(dev.read(8, 2, 1) for _ in DATA), DATA)
+
     def test_position(self):
         """P sets the position in a normal file."""
         dev = self.start({"ONE": DATA})

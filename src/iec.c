@@ -129,14 +129,20 @@ static void iec_idle_card_change(void) {
 #  define iec_idle_card_change() do {} while (0)
 #endif
 
+/* Release DATA, but not after ATN: the computer would take it as "ready". */
+/* Returns with disabled interrupts, so ATN cannot come unnoticed.         */
+static uint8_t iec_release_data(void) {
+  disable_interrupts();
+  uint8_t idle = !!IEC_ATN;
+  set_data(idle);
+  return idle;
+}
+
 /* Sleep while the bus is idle, but not if ATN has just come. If it is already */
 /* over, nothing else releases DATA after the ATN interrupt has pulled it.     */
 static void iec_idle_sleep(void) {
-  disable_interrupts();
-  if (IEC_ATN) {
-    set_data(1);
+  if (iec_release_data())
     system_sleep();
-  }
   enable_interrupts();
 }
 
@@ -927,7 +933,8 @@ void iec_mainloop(void) {
       set_atn_irq(1);
       // 836B
       set_clock(1);
-      set_data(1);
+      iec_release_data();
+      enable_interrupts();
 
       //   0x255 -> A61C
       /* Handle commands and filenames */
