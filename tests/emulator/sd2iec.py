@@ -181,6 +181,10 @@ class Device:
         """Return the first 32 registers of the PCF8583."""
         return self._do("rtc")
 
+    def fail_clock(self, number):
+        """The PCF8583 does not answer the n-th time it is addressed, a read addresses it twice."""
+        self._do("rtcfail %d" % number)
+
     # the bus, names and commands are str (one character per byte) or bytes
 
     @staticmethod

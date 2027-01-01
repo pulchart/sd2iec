@@ -39,6 +39,7 @@
                           Answers how many blocks were not written before.
      rtc <hex>            connect a PCF8583 with these registers, without data it
                           answers them. The clock does not run.
+     rtcfail <n>          the clock does not answer the n-th time it is addressed
      lcd                  display on flag, 2 lines of 20 characters
      listen <dev> <sa> <hex>   LISTEN, secondary address, data with EOI
      talk <dev> <sa> <max>     TALK, secondary address, read until EOI
@@ -462,6 +463,7 @@ static uint8_t sd_exchange(uint8_t out) {
 static uint8_t rtc[256], rtc_connected;
 static uint8_t rtc_low;                 /* the clock pulls SDA */
 static uint8_t rtc_byte, rtc_bits, rtc_reg;
+static uint32_t rtc_fail;
 static enum { RTC_IDLE, RTC_ADDRESS, RTC_REGISTER, RTC_WRITE, RTC_READ } rtc_state;
 
 /* SCL and SDA as the port of the controller sets them, there are pull-ups */
@@ -474,7 +476,7 @@ static void rtc_received(void) {
   rtc_low = 1;
   switch (rtc_state) {
   case RTC_ADDRESS:
-    if ((rtc_byte & 0xfe) != 0xa0) {
+    if ((rtc_byte & 0xfe) != 0xa0 || (rtc_fail && !--rtc_fail)) {
       rtc_state = RTC_IDLE;
       rtc_low   = 0;
     } else {
@@ -1570,6 +1572,7 @@ static void host_main(void) {
       card_blocks_failed = 0;
       card_writes     = a;
       card_write_mode = b;
+    } else if (sscanf(line, "rtcfail %u", &rtc_fail) == 1) {
     } else if (!strncmp(line, "rtc", 3)) {
       if (sscanf(line, "rtc %s", hex) == 1) {
         rtc_connected = 1;
