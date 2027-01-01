@@ -9,7 +9,7 @@ How the tests work inside is described in [For developers](#for-developers).
 
 ## Test in the emulator
 
-1. Install the tools to [build the firmware](../README.md#build), and also a C compiler, Python 3.9 or newer, dosfstools and mtools. On Fedora these are `gcc python3 dosfstools mtools`.
+1. Install the tools to [build the firmware](../README.md#build), and also a C compiler, Python 3.9 or newer, dosfstools, mtools and exfatprogs. On Fedora these are `gcc python3 dosfstools mtools exfatprogs`.
 2. Run the tests:
 
    ```
@@ -33,7 +33,7 @@ Other ways to run them:
 |---|---|
 | `make test TESTCONFIGS=larsp-oled` | tests only one board |
 | `make test TESTS="-k load_star"` | runs only the tests with `load_star` in the name |
-| `make test TESTS="--suite modes"` | runs only one suite: `commands`, `images`, `multidrive`, `modes`, `loaders`, `demos`, `robust`, `card-read` or `card-write` |
+| `make test TESTS="--suite modes"` | runs only one suite: `commands`, `images`, `multidrive`, `modes`, `loaders`, `demos`, `boot`, `robust`, `card-read` or `card-write` |
 | `make test TESTS="-v"` | shows each test when it is done |
 | `make test TESTS="--coverage"` | shows how much of the firmware the tests ran |
 | `make test-dist` | tests the firmware in `dist` and builds nothing |
@@ -112,6 +112,7 @@ Delete the directory `SD2TEST` from the card.
 | `emulator/test_loaders_clocked.py` | fast loaders that send the bits with the edges of a line: G.I. Joe, DreamLoad, Nippon, Sam's Journey and Another World |
 | `emulator/test_loaders_demos.py` | fast loaders of demos with their own disk layout: Bitfire, BoozeLoader, Sparkle and Spindle |
 | `emulator/test_loaders_krill.py` | the loader of Krill with its save code, and the code that keeps the device off the bus while another drive loads |
+| `emulator/test_boot.py` | the boot loader: programming from cards with exFAT and FAT, power loss, damaged files |
 | `emulator/test_robust.py` | full card, power cuts, writes that fail in a DOS command and damaged commands |
 | `emulator/test_card_read.py` | reads that fail, the buttons after an error, and a card that is changed, does not answer or is missing |
 | `emulator/test_card_write.py` | writes that fail in a directory, a disk image or on two partitions, and a card that is changed meanwhile |

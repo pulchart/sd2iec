@@ -40,13 +40,14 @@ $(OBJDIR):
 	$(E) "  MKDIR  $(OBJDIR)"
 	-$(Q)mkdir $(OBJDIR)
 
-copy clean fuses program delete-eeprom: FORCE | $(OBJDIR) $(OBJDIR)/make.inc
+copy clean fuses program delete-eeprom bootloader: FORCE | $(OBJDIR) $(OBJDIR)/make.inc
 	$(Q)$(MAKE) --no-print-directory -f scripts/Makefile.main $@
 
 FORCE: ;
 
 # "make dist" builds every config in DISTCONFIGS into dist/ as
-# sd2iec-<version>-<mcu>-<config>.bin, the version is set in version.mk
+# sd2iec-<version>-<mcu>-<config>.bin, the version is set in version.mk.
+# The boot loader has its own version and is the same for all larsp and evo2 boards.
 include version.mk
 
 DISTCONFIGS ?= uIEC uIEC3 larsp plus sw1 sw2 evo2 larsp-lcd evo2-lcd larsp-oled evo2-oled petSD+ cbmSDmini
@@ -55,13 +56,21 @@ DISTNAME    := sd2iec-$(MAJOR).$(MINOR)$(if $(PATCHLEVEL),.$(PATCHLEVEL))$(shell
 .PHONY: dist
 dist:
 	$(Q)mkdir -p dist
-	$(Q)for c in $(DISTCONFIGS); do \
+	$(Q)done=; \
+	for c in $(DISTCONFIGS); do \
 	  cfg=configs/config-$$c; \
 	  suffix=$$(scripts/configparser.pl --confdata $$cfg | cut -d' ' -f1); \
 	  rm -rf obj-$$suffix; \
 	  $(MAKE) --no-print-directory CONFIG=$$cfg || exit 1; \
 	  cp obj-$$suffix/sd2iec.bin dist/$(DISTNAME)-$$suffix.bin || exit 1; \
 	  echo "  DIST   dist/$(DISTNAME)-$$suffix.bin"; \
+	  $(MAKE) --no-print-directory CONFIG=$$cfg bootloader || exit 1; \
+	  hex=dist/sd2iec-bootloader-$(BOOTLOADER_VERSION)-$$(echo $$suffix | sed -e 's/evo2/larsp/' -e 's/-larsp-.*/-larsp/').hex; \
+	  case "$$done " in \
+	    *" $$hex "*) cmp obj-$$suffix/sd2iec-bootloader.hex $$hex || exit 1 ;; \
+	    *) cp obj-$$suffix/sd2iec-bootloader.hex $$hex || exit 1; echo "  DIST   $$hex" ;; \
+	  esac; \
+	  done="$$done $$hex"; \
 	done
 
 # "make check-size" builds dist and fails when a build outgrows its flash or
@@ -85,6 +94,7 @@ RUNTESTS     = $(PYTHON) -B tests/run.py --boards $(TESTCONFIGS)
 test: obj-emu/emu
 	$(Q)for c in $(TESTCONFIGS); do \
 	  $(MAKE) --no-print-directory CONFIG=configs/config-$$c || exit 1; \
+	  $(MAKE) --no-print-directory CONFIG=configs/config-$$c bootloader || exit 1; \
 	done
 	$(Q)$(RUNTESTS) $(TESTS)
 
@@ -117,15 +127,3 @@ obj-emu/emu: tests/emulator/emu.c
 	$(E) "  HOSTCC $<"
 	$(Q)mkdir -p obj-emu
 	$(Q)$(HOSTCC) -O2 -Wall -Wextra -o $@ $<
-
-# "make dist-bootloader" downloads the AVR bootloader hex files into dist/
-BOOTLOADER_VERSION ?= 0.4.1
-BOOTLOADER_URL     ?= https://sd2iec.de/bootloader/newboot-$(BOOTLOADER_VERSION)-binaries.zip
-
-.PHONY: dist-bootloader
-dist-bootloader:
-	$(Q)mkdir -p dist
-	$(E) "  GET    $(BOOTLOADER_URL)"
-	$(Q)curl -fsSL -o dist/newboot.zip $(BOOTLOADER_URL)
-	$(Q)unzip -o -q -j dist/newboot.zip '*.hex' -d dist
-	$(Q)rm -f dist/newboot.zip

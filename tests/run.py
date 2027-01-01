@@ -29,6 +29,7 @@ SUITES = {
     "loaders": ("Fast loaders", ["test_loaders.py", "test_loaders_timed.py", "test_loaders_clocked.py",
                                  "test_loaders_krill.py"]),
     "demos": ("Demo loaders", ["test_loaders_demos.py"]),
+    "boot": ("Boot loader", ["test_boot.py"]),
     "robust": ("Power loss and full card", ["test_robust.py"]),
     "card-read": ("Card read errors and changes", ["test_card_read.py"]),
     "card-write": ("Card write errors", ["test_card_write.py"]),

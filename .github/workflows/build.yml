@@ -83,6 +83,8 @@ jobs:
             name: Multiple drives
           - suite: modes
             name: Extension modes
+          - suite: boot
+            name: Boot loader
           - suite: loaders
             name: Fast loaders
           - suite: demos
@@ -101,7 +103,7 @@ jobs:
       - name: Install the tools
         run: >
           dnf -y install --setopt=install_weak_deps=False
-          dosfstools gcc make mtools perl python3
+          dosfstools exfatprogs gcc make mtools perl python3
 
       # the commit itself, not its merge with the target branch
       - uses: actions/checkout@v7
