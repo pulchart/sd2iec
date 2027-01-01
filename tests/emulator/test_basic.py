@@ -38,6 +38,17 @@ class Files(TestCase):
         self.assertEqual(title, "CARD")
         self.assertEqual(files, {"GAME.PRG": "PRG", "SUB": "DIR"})
 
+    def test_directory_with_a_long_name(self):
+        """The header of a directory shows the first 16 letters of its name."""
+        for size in 16, 17, 20, 24, 32, 40:
+            with self.subTest(size):
+                name = ("LONGDIRECTORYNAME" * 3)[:size]
+                dev = self.start({name + "/ONE.PRG": SHORT})
+                dev.command(8, "CD:LONG*")
+                data = dev.load(8, "$")
+                self.assertEqual(data[6:30], b'\x12"%-16s" ' % data[8:24].rstrip() + data[26:30])
+                self.assertEqual(list(dev.directory(8)[1]), ["ONE.PRG"])
+
     def test_load(self):
         """LOAD a file by its name and with *."""
         dev = self.start({"GAME.PRG": DATA})

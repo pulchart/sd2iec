@@ -2128,18 +2128,8 @@ uint8_t fat_getdirlabel(path_t *path, uint8_t *label) {
     }
   }
 
-#ifdef CONFIG_XE5
-  if (*name) {
-    uint8_t len = ustrlen(name);
-
-    if (len > LFN_LEGACY_MAX)
-      len = LFN_LEGACY_MAX;
-    memcpy(label, name, len);
-  }
-#else
-  if (*name)
-    memcpy(label, name, ustrlen(name));
-#endif
+  for (uint8_t i = 0; i < CBM_NAME_LENGTH && *name; i++)
+    *label++ = *name++;
 
   if (res == FR_OK)
     return 0;
