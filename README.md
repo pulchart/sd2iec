@@ -283,7 +283,7 @@ Every release build has `CONFIG_D67`, `CONFIG_D64_VALIDATE`, `CONFIG_MD_IDENT`, 
 | `larsp-lcd` | 8 | yes | yes | yes | yes | - | 4 | 8160 | LCD | - |
 | `evo2-lcd` | 8 | yes | yes | yes | yes | - | 4 | 8160 | LCD | DS1307, DS3231 |
 | `larsp-oled` | 8 | yes | yes | yes | yes | - | 4 | 8160 | OLED | - |
-| `evo2-oled` | 8 | yes | - | yes | yes | - | 4 | 8160 | OLED | DS1307, DS3231 |
+| `evo2-oled` | 8 | yes | yes | yes | yes | - | 4 | 8160 | OLED | DS1307, DS3231 |
 | `petSD+` | 8 | - | - | - | yes | - | 2 | 2000 | on-board | DS1307, DS3231, PCF8583 |
 | `cbmSDmini` | 8 | yes | yes | - | - | - | 2 | 2820 | on-board | - |
 
