@@ -141,7 +141,7 @@ class LoaderTest(TestCase):
 
     def step(self, *steps, us=30):
         """Return steps and then the time until the drive has seen them."""
-        return [*steps, "m", "t%d" % us]
+        return [*steps, "m", "t%g" % us]
 
     def finish(self, status=0):
         """The loader has ended, the device answers a command that follows soon."""

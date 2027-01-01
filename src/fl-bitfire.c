@@ -176,7 +176,8 @@ atn_timeout_loop:
     /* will time out after 90ms if it was a reset). */
   }
 
-  ATOMIC_BLOCK( ATOMIC_FORCEON ) {
+  /* load_drivecode() keeps interrupts off, there is no time for one between two bytes */
+  ATOMIC_BLOCK( ATOMIC_RESTORESTATE ) {
     i = 8;
     b = 0;
 
