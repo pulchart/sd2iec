@@ -1485,52 +1485,29 @@ static void parse_direct(void) {
     break;
 
   case 'R':
-    /* Read sector */
-    if (buf->pvt.buffer.size < 2) { // FIXME: Assumes 512-byte sectors
-      set_error(ERROR_BUFFER_TOO_SMALL);
-      return;
-    }
-    res = disk_read(drive, buf->data, sector, 1);
-    switch (res) {
-    case RES_OK:
-      return;
-
-    case RES_ERROR:
-      set_error(ERROR_READ_NOHEADER); // Any random READ ERROR
-      return;
-
-    case RES_PARERR:
-    case RES_NOTRDY:
-    default:
-      set_error_ts(ERROR_DRIVE_NOT_READY,res,0);
-      return;
-    }
-
   case 'W':
-    /* Write sector */
+    /* Read or write sector */
     if (buf->pvt.buffer.size < 2) { // FIXME: Assumes 512-byte sectors
       set_error(ERROR_BUFFER_TOO_SMALL);
       return;
     }
-    res = disk_write(drive, buf->data, sector, 1);
-    switch(res) {
-    case RES_OK:
-      return;
 
-    case RES_WRPRT:
-      set_error(ERROR_WRITE_PROTECT);
-      return;
-
-    case RES_ERROR:
-      set_error(ERROR_WRITE_VERIFY);
-      return;
-
-    case RES_NOTRDY:
-    case RES_PARERR:
-    default:
-      set_error_ts(ERROR_DRIVE_NOT_READY,res,0);
-      return;
+    uint8_t error;
+    if (command_buffer[1] == 'R') {
+      res   = disk_read(drive, buf->data, sector, 1);
+      error = ERROR_READ_NOHEADER; // Any random READ ERROR
+    } else {
+      res   = disk_write(drive, buf->data, sector, 1);
+      error = ERROR_WRITE_VERIFY;
     }
+
+    if (res == RES_WRPRT)
+      set_error(ERROR_WRITE_PROTECT);
+    else if (res == RES_ERROR)
+      set_error(error);
+    else if (res != RES_OK)
+      set_error_ts(ERROR_DRIVE_NOT_READY,res,0);
+    break;
 
   default:
     set_error(ERROR_SYNTAX_UNABLE);
