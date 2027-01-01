@@ -85,6 +85,8 @@ jobs:
             name: Extension modes
           - suite: loaders
             name: Fast loaders
+          - suite: demos
+            name: Demo loaders
           - suite: robust
             name: Power loss and full card
           - suite: card-read
