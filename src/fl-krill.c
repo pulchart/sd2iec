@@ -827,8 +827,9 @@ static uint8_t cc_save_file(session_t *s) {
     buf->mustflush = buf->position == 0;
 
     if (--st == 0) {
-      /* clear remaining buffer data */
-      memset(buf->data + buf->position, 0, 0x100 - buf->position);
+      /* clear remaining buffer data, the position is 0 if the buffer is full */
+      if (buf->position != 0)
+        memset(buf->data + buf->position, 0, 0x100 - buf->position);
       cleanup_and_free_buffer(buf);
       break;
     }
