@@ -47,8 +47,6 @@ All release builds have the same fast loaders:
 - Games: Nippon, Another World, Wings of Fury, G.I. Joe, Maniac Mansion and Zak McKracken, Sam's Journey, Elite (GMA and TCS)
 - Demos: Krill's loader, Bitfire, BoozeLoader, Sparkle and Spindle
 
-`plus` also has the fast serial bus of the C128 and DolphinDOS. Wings of Fury needs a 1541 ROM image set with `XR`. Details of most loaders are in `README` and in the files in `doc`.
-
 ### Tests
 
 An emulator runs the release builds of `larsp`, `evo2` and `plus`, also with LCD and OLED, and plays the computer and the SD card. The tests cover the commands, disk images, multiple drives, fast loaders and demo loaders, resets of a C64 and C128, errors of the card and power loss. They run on GitHub for every pull request, and `make test` runs them on a PC. A test for a real C128 can be written to an SD card. See [tests/README.md](tests/README.md).
