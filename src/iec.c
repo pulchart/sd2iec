@@ -634,7 +634,7 @@ void iec_init(void) {
   /* Read the hardware-set device address */
   device_hw_address_init();
   delay_ms(1);
-#if CONFIG_HARDWARE_VARIANT != HW_PETSDPLUS
+#ifndef HAVE_DUAL_INTERFACE
   device_address = device_hw_address();
 #endif
 }
