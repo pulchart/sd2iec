@@ -518,57 +518,49 @@ uint16_t parse_number(uint8_t **str) {
   return res;
 }
 
+/* Parse a number of a date and skip the following char. Returns that char */
+/* or 0xff, which is no delimiter, if the number is larger than max.       */
+static uint8_t parse_field(uint8_t **str, uint8_t *field, uint8_t max) {
+  *field = parse_number(str);
+  uint8_t ch = *(*str)++;
+  return *field > max ? 0xff : ch;
+}
+
 /* Parse a CMD-style date and return a pointer to the following char */
 uint8_t parse_date(date_t *date, uint8_t **str) {
   uint8_t ch;
 
-  date->month = parse_number(str);
-  if (date->month > 12 || *(*str)++ != '/') return 1;
+  if (parse_field(str, &date->month, 12) != '/' ||
+      parse_field(str, &date->day, 31) != '/')
+    return 1;
 
-  date->day = parse_number(str);
-  if (date->day > 31 || *(*str)++ != '/') return 1;
-
-  date->year = parse_number(str);
+  ch = parse_field(str, &date->year, 255);
   /* Y2K */
   if (date->year < 80)
     date->year += 100;
 
+  date->second = 0;
+
   /* Shortcut: Just a date without time */
-  if (!**str || *(*str) == ',') {
+  if (!ch || ch == ',') {
     date->hour = 0;
     date->minute = 0;
-    date->second = 0;
+    (*str)--;
     return 0;
   }
-  if (*(*str)++ != ' ') return 1;
+  if (ch != ' ') return 1;
 
-  date->hour = parse_number(str);
-  ch = *(*str)++;
-  if (date->hour > 23 || (ch != ':' && ch != '.')) return 1;
+  ch = parse_field(str, &date->hour, 23);
+  if (ch != ':' && ch != '.') return 1;
 
-  date->minute = parse_number(str);
-  ch = *(*str)++;
-  if (date->minute > 59) return 1;
-
-  switch (ch) {
-  case ':':
-  case '.':
-    date->second = parse_number(str);
-    if (date->second > 59 || *(*str)++ != ' ') return 1;
-    break;
-
-  case ' ':
-    date->second = 0;
-    break;
-
-  case ',':
-  case 0:
+  ch = parse_field(str, &date->minute, 59);
+  if (ch == ':' || ch == '.') {
+    if (parse_field(str, &date->second, 59) != ' ') return 1;
+  } else if (ch == ',' || ch == 0) {
     /* No AM/PM */
     (*str)--;
-    date->second = 0;
     return 0;
-
-  default:
+  } else if (ch != ' ') {
     return 1;
   }
 
