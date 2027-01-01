@@ -348,6 +348,27 @@ class Commands(TestCase):
         dev = self.start({})
         self.assertStatus(dev.command(8, "T-RA"), 30)
 
+    @needs("RTC_PCF8583")
+    def test_clock_that_is_not_set(self):
+        """T-R gives 31 until the PCF8583 is set."""
+        dev = self.start({}, clock=bytes(32))
+        self.assertStatus(dev.command(8, "T-RI"), 31)
+
+    @needs("RTC_PCF8583")
+    def test_clock_keeps_the_time(self):
+        """The PCF8583 still has the time after sd2iec was off, also in the next year."""
+        dev = self.start({}, clock=bytes(32))
+        self.assertStatus(dev.command(8, "T-WI2026-12-31T23:59:58 THU"), 0)
+        clock = bytearray(dev.clock())
+        self.assertEqual(clock[2:7].hex(), "585923b192")    # Thursday is 4, 2026 is 2
+        self.assertEqual(clock[16:20].hex(), "ea0715f8")    # 2026 and its complement
+        dev = self.start({}, clock=clock)
+        self.assertEqual(dev.command(8, "T-RI"), "2026-12-31T23:59:58 THU")
+        clock[2:7] = bytes.fromhex("020000c1a1")            # what the chip has 4 seconds later
+        dev = self.start({}, clock=clock)
+        self.assertEqual(dev.command(8, "T-RI"), "2027-01-01T00:00:02 FRI")
+        self.assertEqual(dev.clock()[16:20].hex(), "eb0714f8")
+
     @needs("LCD_DISPLAY")
     def test_display(self):
         """The display shows the directory, an error and own text."""

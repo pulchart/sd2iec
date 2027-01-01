@@ -106,7 +106,8 @@ class EmulatorStopped(Exception):
 class Device:
     """The sd2iec and the computer. The time stands still between two calls."""
 
-    def __init__(self, card, eeprom, board, fail=(0,), bad_sector=0, card_present=True):
+    def __init__(self, card, eeprom, board, fail=(0,), bad_sector=0, card_present=True,
+                 clock=None):
         self.process = subprocess.Popen(
             [EMULATOR, *(["-plus"] if board == "plus" else []), FIRMWARE % board, card.path, eeprom] +
             ([COVERAGE] if COVERAGE and board == BOARD else []),
@@ -116,6 +117,8 @@ class Device:
         self.bad_sector(bad_sector)
         if not card_present:
             self._do("card 0")
+        if clock:
+            self._do("rtc " + clock.hex())
         self.run(6000)
 
     def close_power(self):
@@ -173,6 +176,10 @@ class Device:
         """Return (display on, line 1, line 2)."""
         data = self._do("lcd")
         return bool(data[0]), data[1:21].decode("latin-1"), data[21:].decode("latin-1")
+
+    def clock(self):
+        """Return the first 32 registers of the PCF8583."""
+        return self._do("rtc")
 
     # the bus, names and commands are str (one character per byte) or bytes
 
@@ -350,7 +357,8 @@ class TestCase(unittest.TestCase):
     def start(self, files=None, board=BOARD, **options):
         """Power on, with a new card if files are given: {name: content}.
 
-        Options: fail=(reads, after) as for fail_card, bad_sector as for that, card_present=False.
+        Options: fail=(reads, after) as for fail_card, bad_sector as for that, card_present=False,
+        clock=registers of a PCF8583.
         """
         self.power_off()
         if board != BOARD and not os.path.exists(FIRMWARE % board):
