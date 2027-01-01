@@ -459,7 +459,7 @@ void ieee488_Init(void) {
   ieee488_ListenActive = ieee488_TalkingDevice = open_sa = 0;
   command_received = open_active = false;
   device_hw_address_init();
-#if CONFIG_HARDWARE_VARIANT != HW_PETSDPLUS
+#ifndef HAVE_DUAL_INTERFACE
   device_address = device_hw_address();
 #endif
   ieee488_InitDC();
