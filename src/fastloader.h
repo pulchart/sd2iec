@@ -126,6 +126,8 @@ extern uint8_t gma_track;
 extern uint8_t gma_sector;
 
 uint8_t check_keys(void);
+void loader_release_bus(void);
+void loader_blink(void);
 bool bus_sleep(uint8_t);
 
 # ifdef CONFIG_HAVE_IEC

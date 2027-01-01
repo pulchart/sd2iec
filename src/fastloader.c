@@ -29,6 +29,7 @@
 
 #include <string.h>
 #include "config.h"
+#include "atomic.h"
 #include "crc.h"
 #include "diskchange.h"
 #include "display_lcd.h"
@@ -93,6 +94,27 @@ uint8_t check_keys(void) {
   return 0;
 }
 #endif
+
+/* The end of a loader: release the bus, or answer if ATN is low already */
+void loader_release_bus(void) {
+  /* the ATN interrupt must not serve the loader anymore */
+  detected_loader = FL_NONE;
+
+  ATOMIC_BLOCK( ATOMIC_RESTORESTATE ) {
+    set_atn_irq(1);
+    set_clock(1);
+    set_data(IEC_ATN);
+  }
+}
+
+/* Visual cue that the loader is gone */
+void loader_blink(void) {
+  set_dirty_led(1);
+  set_busy_led(1);
+  delay_ms(200);
+  set_dirty_led(0);
+  set_busy_led(0);
+}
 
 #ifdef CONFIG_BUS_SILENCE_REQ
 /* ATN silence */

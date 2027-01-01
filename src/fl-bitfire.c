@@ -661,12 +661,7 @@ bool load_bitfire(uint8_t proto) {
 exit:
   /* dir buffer will be cleaned up by iec loop */
 
-  set_clock(1);
-  set_data(1);
-  set_atn_irq(1);
-
-  /* loader no longer active past this point */
-  detected_loader = FL_NONE;
+  loader_release_bus();
 
   return true;
 }

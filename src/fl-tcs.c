@@ -123,8 +123,7 @@ bool load_tcs(uint8_t unused) {
 
   set_busy_led(0);
 
-  set_clock(1);
-  set_data(1);
+  loader_release_bus();
 
   return true;
 }

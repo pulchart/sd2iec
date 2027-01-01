@@ -171,9 +171,9 @@ bool load_dreamload(UNUSED_PARAMETER) {
   }
 
 error:
-  free_buffer(buf);
   set_clock_irq(0);
-  set_atn_irq(1);
+  loader_release_bus();
+  free_buffer(buf);
 
   return true;
 }

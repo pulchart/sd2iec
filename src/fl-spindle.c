@@ -703,20 +703,13 @@ bool load_spindle(UNUSED_PARAMETER) {
     load_spindle_v2(&session);
   }
 
-  set_clock(1);
-  set_data(1);
-  set_atn_irq(1);
+  bool found = detected_loader != FL_NONE;
+  loader_release_bus();
 
   /* Don't wait for the main loop to clean up the buffer, as if */
   /* the loader wasn't detected, other handlers might need it.  */
   free_buffer(session.buf);
 
-  if (detected_loader == FL_NONE)
-    return false;
-
-  /* loader no longer active past this point */
-  detected_loader = FL_NONE;
-
-  return true;
+  return found;
 }
 
