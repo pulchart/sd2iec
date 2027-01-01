@@ -3738,6 +3738,21 @@ static void d64_format(path_t *path, uint8_t *name, uint8_t *id) {
   partition[part].d64data.format_function(part, buf, name, idbuf);
 }
 
+/* DOS version byte of a locked and an unlocked image of each D64_TYPE_* */
+static const PROGMEM uint8_t dos_versions[] = {
+  [2*D64_TYPE_DNP] = 0x3e, 0x48,
+  [2*D64_TYPE_D41] = 0x3c, 0x41,
+  [2*D64_TYPE_D71] = 0x3c, 0x41,
+  [2*D64_TYPE_D81] = 0x3d, 0x44,
+#ifdef CONFIG_D80D82
+  [2*D64_TYPE_D80] = 0x3f, 0x43,
+  [2*D64_TYPE_D82] = 0x3f, 0x43,
+#endif
+#ifdef CONFIG_D67
+  [2*D64_TYPE_D67] = 0x3b, 0x01,
+#endif
+};
+
 /**
  * d64_set_attrib - change attributes of a file or lock/unlock the image
  * @path: path of the file
@@ -3778,32 +3793,7 @@ static void d64_set_attrib(path_t *path, cbmdirent_t *dent, uint8_t mask, uint8_
     return;
   }
 
-  switch (partition[part].imagetype & D64_TYPE_MASK) {
-  case D64_TYPE_DNP:
-    value = attr ? 0x3e : 0x48;
-    break;
-
-  case D64_TYPE_D81:
-    value = attr ? 0x3d : 0x44;
-    break;
-
-#ifdef CONFIG_D80D82
-  case D64_TYPE_D80:
-  case D64_TYPE_D82:
-    value = attr ? 0x3f : 0x43;
-    break;
-#endif
-
-#ifdef CONFIG_D67
-  case D64_TYPE_D67:
-    value = attr ? 0x3b : 0x01;
-    break;
-#endif
-
-  default:
-    value = attr ? 0x3c : 0x41;
-    break;
-  }
+  value = pgm_read_byte(dos_versions + 2 * (partition[part].imagetype & D64_TYPE_MASK) + !attr);
 
   /* Flush the BAM first and drop it afterwards, it contains the header */
   if (d64_commit())
