@@ -5,7 +5,7 @@
 # PRERELEASE must not be empty, the boot loader then flashes every build.
 MAJOR = 1
 MINOR = 208
-PATCHLEVEL = 2
+PATCHLEVEL = 3
 FIX =
 PRERELEASE = -JPU
 
