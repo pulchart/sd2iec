@@ -846,6 +846,68 @@ static uint8_t parse_bool(void) {
   }
 }
 
+#define SCRATCH_FILES 0xff
+
+/* Set the lock flag of all files of the list at str to attr, or delete them */
+/* with SCRATCH_FILES                                                        */
+static void for_each_file(uint8_t *str, uint8_t attr) {
+  cbmdirent_t dent;
+  int8_t  res;
+  uint8_t count,cnt;
+  uint8_t *filename,*tmp,*name;
+  path_t  path;
+
+  clean_cmdbuffer();
+
+  filename = ustr1tok(str,',',&tmp);
+
+  set_dirty_led(1);
+  count = 0;
+  /* Loop over all file names */
+  while (filename != NULL) {
+    if (parse_path(filename, &path, &name, 0))
+      return;
+
+    if (attr != SCRATCH_FILES && name[0] == '$' && name[1] == 0) {
+      set_attrib(&path, NULL, FLAG_RO, attr);
+    } else {
+      if (opendir(&matchdh, &path))
+        return;
+
+      while (1) {
+        res = next_match(&matchdh, name, NULL, NULL, FLAG_HIDDEN, &dent);
+        if (res < 0)
+          break;
+        if (res > 0)
+          return;
+
+        /* Skip directories */
+        if ((dent.typeflags & TYPE_MASK) == TYPE_DIR)
+          continue;
+
+        if (attr == SCRATCH_FILES) {
+          cnt = file_delete(&path, &dent);
+          if (cnt == 255)
+            return;
+          count += cnt;
+        } else {
+          set_attrib(&path, &dent, FLAG_RO, attr);
+          if (current_error != ERROR_OK)
+            return;
+        }
+      }
+    }
+
+    if (attr != SCRATCH_FILES && current_error != ERROR_OK)
+      return;
+
+    filename = ustr1tok(NULL,',',&tmp);
+  }
+
+  if (attr == SCRATCH_FILES)
+    set_error_ts(ERROR_SCRATCHED,count,0);
+}
+
 /* Split the command at the first =, returns what follows it. Without */
 /* one it sets the error and returns NULL.                        */
 static uint8_t *split_command(void) {
@@ -2639,49 +2701,7 @@ static void change_attrib(uint8_t *in, uint8_t mask, uint8_t attr, uint8_t toggl
 /* Set (FLAG_RO) or clear (0) the read-only flag of all files in a comma */
 /* separated list of patterns, a "$" locks resp. unlocks the image.      */
 static void change_lock(uint8_t attr) {
-  cbmdirent_t dent;
-  int8_t  res;
-  uint8_t *filename,*tmp,*name;
-  path_t  path;
-
-  clean_cmdbuffer();
-
-  filename = ustr1tok(command_buffer+2,',',&tmp);
-
-  set_dirty_led(1);
-  /* Loop over all file names */
-  while (filename != NULL) {
-    if (parse_path(filename, &path, &name, 0))
-      return;
-
-    if (name[0] == '$' && name[1] == 0) {
-      set_attrib(&path, NULL, FLAG_RO, attr);
-    } else {
-      if (opendir(&matchdh, &path))
-        return;
-
-      while (1) {
-        res = next_match(&matchdh, name, NULL, NULL, FLAG_HIDDEN, &dent);
-        if (res < 0)
-          break;
-        if (res > 0)
-          return;
-
-        /* Skip directories */
-        if ((dent.typeflags & TYPE_MASK) == TYPE_DIR)
-          continue;
-
-        set_attrib(&path, &dent, FLAG_RO, attr);
-        if (current_error != ERROR_OK)
-          return;
-      }
-    }
-
-    if (current_error != ERROR_OK)
-      return;
-
-    filename = ustr1tok(NULL,',',&tmp);
-  }
+  for_each_file(command_buffer+2, attr);
 }
 
 static void parse_attr(void) {
@@ -2856,47 +2876,7 @@ static void parse_ecommand(void) {
 /*  S - Scratch  */
 /* ------------- */
 static void parse_scratch(void) {
-  cbmdirent_t dent;
-  int8_t  res;
-  uint8_t count,cnt;
-  uint8_t *filename,*tmp,*name;
-  path_t  path;
-
-  clean_cmdbuffer();
-
-  filename = ustr1tok(command_buffer+1,',',&tmp);
-
-  set_dirty_led(1);
-  count = 0;
-  /* Loop over all file names */
-  while (filename != NULL) {
-    if (parse_path(filename, &path, &name, 0))
-      return;
-
-    if (opendir(&matchdh, &path))
-      return;
-
-    while (1) {
-      res = next_match(&matchdh, name, NULL, NULL, FLAG_HIDDEN, &dent);
-      if (res < 0)
-        break;
-      if (res > 0)
-        return;
-
-      /* Skip directories */
-      if ((dent.typeflags & TYPE_MASK) == TYPE_DIR)
-        continue;
-      cnt = file_delete(&path, &dent);
-      if (cnt != 255)
-        count += cnt;
-      else
-        return;
-    }
-
-    filename = ustr1tok(NULL,',',&tmp);
-  }
-
-  set_error_ts(ERROR_SCRATCHED,count,0);
+  for_each_file(command_buffer+1, SCRATCH_FILES);
 }
 
 
