@@ -661,6 +661,21 @@ class Spindle2(Demo):
         self.assertEqual(result[256], check)
         return result[:256]
 
+    def test_spindle_checksum(self):
+        """Spindle 2.x sends a block again only if it is bad, wherever the timer interrupt comes."""
+        self.version, self.crc = "2.2", 0xd126
+        image = self.disk(1, 2)
+        self.insert(image)
+        self.start_code(0x0205, 0xe438, 0x12, 2)
+        self.dev.run(100)
+        self.bundle()
+        first, second = [image.sector(*place) for _, *place in self.blocks[:2]]
+        for _ in range(2000):                               # the interrupt hits about one of 600
+            self.dev.transfers = 0
+            self.assertEqual(self.block(good=False), first)
+        self.assertEqual(self.block(), first)
+        self.assertEqual(self.block(), second)
+
     @each(("2.1", 0x889e), ("2.2", 0xd126), ("2.3", 0x7ee2), ("2.3 (own code)", 0x7ee2))
     def test_spindle(self, version, crc):
         """Load all bundles of two disks with Spindle {}."""
