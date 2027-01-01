@@ -14,7 +14,7 @@
 ## Working rules
 - Do not guess. Check a claim in the code, in `doc` or with a run before you write it down, and say what was not checked.
 - Fix the cause of a bug, not its effect. If that is not possible, say why.
-- Do not leave a bug you find for later. Fix it with a test, or ask if it is too large for the change.
+- Fix a bug you find now, with a test. If the fix looks too large, try a small version before you ask.
 
 ## Tests
 - The tests must be reliable enough that nobody has to repeat them by hand. Fix a test that proves nothing, fails at random or passes without the code it is for.
