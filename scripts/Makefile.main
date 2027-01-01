@@ -393,9 +393,9 @@ $(OBJDIR)/%.elf: $(OBJ)
 	$(Q)$(CC) $(ALL_CFLAGS) $^ --output $@ $(ALL_LDFLAGS)
 
 
-# The fast loaders depend on their timing, variables.mk turns this off
+# The fast loaders depend on their timing, variables.mk turns these off
 ifeq ($(CONFIG_ARCH),avr)
-$(OBJDIR)/src/fl-%.o $(OBJDIR)/src/fastloader.o $(OBJDIR)/src/iec.o: ARCH_CFLAGS += -ftree-dominator-opts
+$(OBJDIR)/src/fl-%.o $(OBJDIR)/src/fastloader.o $(OBJDIR)/src/iec.o: ARCH_CFLAGS += $(SIZE_OPTS:%=-f%)
 endif
 
 # Compile: create object files from C source files.

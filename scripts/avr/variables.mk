@@ -172,8 +172,12 @@ ARCH_CFLAGS += -flto -flto-partition=one
 # no offsets on the X register, AVR has to emulate them, saves flash
 ARCH_CFLAGS += -mstrict-X
 
-# saves flash, Makefile.main turns it on again for the fast loaders
-ARCH_CFLAGS += -fno-tree-dominator-opts
+# saves flash, one stack frame for the arguments of all calls of a function
+ARCH_CFLAGS += -maccumulate-args
+
+# these save flash, Makefile.main turns them on again for the fast loaders
+SIZE_OPTS = tree-dominator-opts tree-sra tree-loop-im rerun-cse-after-loop
+ARCH_CFLAGS += $(SIZE_OPTS:%=-fno-%)
 
 #---------------- Config ----------------
 ifeq ($(CONFIG_STACK_TRACKING),y)
