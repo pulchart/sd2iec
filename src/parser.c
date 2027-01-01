@@ -404,87 +404,68 @@ uint8_t parse_path(uint8_t *in, path_t *path, uint8_t **name, uint8_t for_cd) {
     path->dir  = partition[part].current_dir;
 
     if (*in != '/') {
-      *name = ustrchr(in, ':');
-      if (*name == NULL)
-        *name = in;
-      else
-        *name += 1;
+      end = ustrchr(in, ':');
+      if (end != NULL)
+        in = end + 1;
+      *name = in;
       return 0;
     }
 
-    while (*in) {
-      switch (*in++) {
+    /* in is at a slash, the colon or the end of the path here */
+    while (*in && *in++ != ':') {
+      switch (*in) {
       case '/':
-        switch (*in) {
-        case '/':
-          /* Double slash -> root */
-          dent.name[0] = 0;
-          if (chdir(path, &dent))
-            return 1;
-          break;
-
-        case 0:
-          /* End of path found, no name */
-          *name = in;
-          return 0;
-
-        case ':':
-          /* End of path found */
-          *name = in+1;
-          return 0;
-
-        default:
-          /* Extract path component and match it */
-          end = in;
-          while (*end && *end != '/' && *end != ':') end++;
-          saved = *end;
-          *end = 0;
-          /* Intermediate path components must be directories, */
-          /* the last one can be an image and thus is exempt.  */
-          if (first_match(path, in,
-                          (for_cd && saved == 0) ? FLAG_HIDDEN
-                                                 : (TYPE_DIR | FLAG_HIDDEN),
-                          &dent)) {
-            /* first_match has set an error already */
-            if (current_error == ERROR_FILE_NOT_FOUND)
-              set_error(ERROR_FILE_NOT_FOUND_39);
-            return 1;
-          }
-
-          if ((dent.typeflags & TYPE_MASK) != TYPE_DIR) {
-            /* Not a directory */
-            /* FIXME: Try to mount as image here so they can be accessed like a directory */
-            /* use the name on FAT, shifted letters in the command hide the extension */
-            uint8_t *file = dent.opstype == OPSTYPE_FAT ? dent.pvt.fat.realname : in;
-            if (for_cd && saved == 0 &&
-                (check_imageext(file) != IMG_UNKNOWN || md_ctr_enterable(file))) {
-              /* no further path components, last one is an image file */
-              *name = in;
-              return 0;
-            } else {
-              set_error(ERROR_FILE_NOT_FOUND_39);
-              return 1;
-            }
-          }
-
-          /* Match found, move path */
-          if (chdir(path, &dent))
-            return 1;
-          *end = saved;
-          in = end;
-          break;
-        }
+        /* Double slash -> root */
+        dent.name[0] = 0;
+        if (chdir(path, &dent))
+          return 1;
         break;
 
       case 0:
-        /* End of path found, no name */
-        *name = in-1;  // -1 to fix the ++ in switch
-        return 0;
-
       case ':':
         /* End of path found */
-        *name = in;
-        return 0;
+        break;
+
+      default:
+        /* Extract path component and match it */
+        end = in;
+        while (*end && *end != '/' && *end != ':') end++;
+        saved = *end;
+        *end = 0;
+        /* Intermediate path components must be directories, */
+        /* the last one can be an image and thus is exempt.  */
+        if (first_match(path, in,
+                        (for_cd && saved == 0) ? FLAG_HIDDEN
+                                               : (TYPE_DIR | FLAG_HIDDEN),
+                        &dent)) {
+          /* first_match has set an error already */
+          if (current_error == ERROR_FILE_NOT_FOUND)
+            set_error(ERROR_FILE_NOT_FOUND_39);
+          return 1;
+        }
+
+        if ((dent.typeflags & TYPE_MASK) != TYPE_DIR) {
+          /* Not a directory */
+          /* FIXME: Try to mount as image here so they can be accessed like a directory */
+          /* use the name on FAT, shifted letters in the command hide the extension */
+          uint8_t *file = dent.opstype == OPSTYPE_FAT ? dent.pvt.fat.realname : in;
+          if (for_cd && saved == 0 &&
+              (check_imageext(file) != IMG_UNKNOWN || md_ctr_enterable(file))) {
+            /* no further path components, last one is an image file */
+            *name = in;
+            return 0;
+          } else {
+            set_error(ERROR_FILE_NOT_FOUND_39);
+            return 1;
+          }
+        }
+
+        /* Match found, move path */
+        if (chdir(path, &dent))
+          return 1;
+        *end = saved;
+        in = end;
+        break;
       }
     }
   } else {
