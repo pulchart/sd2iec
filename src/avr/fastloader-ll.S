@@ -2308,7 +2308,7 @@ hl_send_byte_common:
 #ifdef CONFIG_LOADER_KRILL
         ;;
         ;; send a byte using Krill's loader's resend protocol
-        ;; called with byte in r24, always returns zero
+        ;; called with byte in r24, returns nonzero if ATN stays high for a second
         ;;
 
         ;; uint8_t krill_send_byte_resend(uint8_t byte)
@@ -2325,7 +2325,20 @@ krill_send_byte_resend:
 1:
         mov     r0, r24
 
-        rcall   wait_atn_low
+        ;; wait for ATN low, 7 cycles per loop
+        ldi     r20, 0
+        ldi     r21, 0
+        ldi     r22, CONFIG_MCU_FREQ / 7 / 65536
+2:
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    3f
+        subi    r20, 1
+        sbci    r21, 0
+        sbci    r22, 0
+        brcc    2b
+        ldi     r24, 1
+        ret
+3:
         rcall   wait_atn_high
 
         ;; send bits 0+1
@@ -2351,13 +2364,13 @@ krill_send_byte_resend:
 
         ;; return if the host has set ATN in time
         sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
-        rjmp    2f
+        rjmp    4f
 
         ;; otherwise set clock to signal that we are going to send again
         xcbi    _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
         rjmp    1b
 
-2:
+4:
         clr     r24
         ret
 
