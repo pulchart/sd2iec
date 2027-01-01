@@ -190,7 +190,6 @@ static int16_t iec_getc(void) {
 
   do {
     if (iec_check_atn()) {                             // E9DF
-      val = -1;
       goto abort;
     }
     /* If timeout happened -> EOI */
@@ -242,7 +241,6 @@ static int16_t iec_getc(void) {
 
     do {                                               // EA1A
       if (iec_check_atn()) {
-        val = -1;
         goto abort;
       }
     } while (iec_debounced() & IEC_BIT_CLOCK);
@@ -252,9 +250,12 @@ done:
   delay_us(5); // Test
   set_data(0);                                         // EA28
   delay_us(50);  /* Slow down a little bit, may or may not fix some problems */
-abort:
   set_tick_irq(1);
   return val;
+
+abort:
+  set_tick_irq(1);
+  return -1;
 }
 
 

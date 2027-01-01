@@ -2,6 +2,7 @@
 
 import random
 
+import loader
 from boards import OPTIONS, needs
 from sd2iec import BusError, TestCase
 
@@ -57,6 +58,26 @@ class Files(TestCase):
         self.assertStatus(dev.save(8, "NEW", SHORT), 63)
         self.assertEqual(dev.load(8, "NEW"), DATA)
         self.assertEqual(self.card.read("NEW"), DATA)
+
+    def test_attention_in_a_byte(self):
+        """The computer pulls ATN when a byte has begun, it does not get into the file."""
+        atn, clock, low = loader.ATN, loader.CLOCK, loader.DATA
+
+        def send(byte, lines=0):
+            steps = ["p%d" % lines, "h%d" % low, "m", "t40", "p%d" % (lines | clock), "m", "t40"]
+            for i in range(8):
+                data = 0 if byte >> i & 1 else low
+                steps += ["p%d" % (lines | clock | data), "m", "t70", "p%d" % (lines | data), "m", "t70"]
+            return steps + ["p%d" % (lines | clock), "l%d" % low, "m", "t120"]
+
+        dev = self.start({})
+        dev.open(8, 2, "NEW,S,W")
+        dev.bus(["p%d" % (atn | clock), "l%d" % low, "m", "t200"] + send(0x28, atn) + send(0x62, atn)
+                + ["p%d" % clock, "m", "t200"] + send(65) + send(66)
+                + ["p0", "h%d" % low, "m", "t60", "p%d" % (atn | clock), "m", "t300", "l%d" % low] + send(0x3f, atn)
+                + ["p0", "m", "t3000"])
+        dev.close(8, 2)
+        self.assertEqual(dev.load(8, "NEW"), b"AB")
 
     def test_scratch_rename_copy(self):
         """Rename, copy and scratch a file."""
