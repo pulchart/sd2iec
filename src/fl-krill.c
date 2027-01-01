@@ -378,28 +378,23 @@ static uint8_t load_drivecode(session_t *s) {
     }
 
     /* AVR at 8 MHz is too slow to check the whole table between */
-    /* 2 bytes, so limit the time spent for searching to ~25 us. */
-    for (start_timeout(25);; ptr++) {
-      if ( (tmp = pgm_read_word(&ptr->crc)) == 0 ) /* end of table reached */
-        break;
+    /* 2 bytes, so check only one variant after each of them.    */
+    if ( (tmp = pgm_read_word(&ptr->crc)) == 0 ) /* end of table reached */
+      continue;
 
-      if (has_timed_out()) {
-        len++; /* continue searching the table after the next byte */
-        break;
-      }
-
-      if (tmp != crc)
-        continue;
-
-      /* Found! Adjust len if parameter offsets are defined for this variant */
-      if ( (tmp = pgm_read_word(&ptr->dir_track_offs) + 2) > len )
-        len = tmp;
-      if ( (tmp = pgm_read_word(&ptr->fn_maxlength_offs)) > len )
-        len = tmp;
-
-      detected_variant = ptr;
-      break;
+    if (tmp != crc) {
+      ptr++;
+      len++; /* continue searching the table after the next byte */
+      continue;
     }
+
+    /* Found! Adjust len if parameter offsets are defined for this variant */
+    if ( (tmp = pgm_read_word(&ptr->dir_track_offs) + 2) > len )
+      len = tmp;
+    if ( (tmp = pgm_read_word(&ptr->fn_maxlength_offs)) > len )
+      len = tmp;
+
+    detected_variant = ptr;
   }
 
   return wait_atn_low(1000);
