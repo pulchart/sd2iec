@@ -38,7 +38,7 @@ Other ways to run them:
 | `make test TESTS="--coverage"` | shows how much of the firmware the tests ran |
 | `make test-dist` | tests the firmware in `dist` and builds nothing |
 
-The tests load and save with most of the fast loaders that have a description in `doc`, such as GEOS, Wheels, Epyx FastLoad, Final Cartridge III and the loaders of demos. The emulator plays the program on the C64 by that description. Where the firmware differs from it, the test follows the firmware and says so. The programs themselves are not run. JiffyDOS, the clock chip, and the parallel cable are not emulated. On `plus` the tests also load with Krill's loader over the fast serial bus of the C128, other programs that use this bus are not tested. Boards that are not wired like larsp, evo2 or plus can only be tested on real hardware.
+The tests load and save with most of the fast loaders that have a description in `doc`, such as GEOS, Wheels, Epyx FastLoad, Final Cartridge III and the loaders of demos. The emulator plays the program on the C64 by that description. Where the firmware differs from it, the test follows the firmware and says so. The programs themselves are not run. The clock PCF8583 is emulated on `larsp`. JiffyDOS, the other clock chips and the parallel cable are not emulated. On `plus` the tests also load with Krill's loader over the fast serial bus of the C128, other programs that use this bus are not tested. Boards that are not wired like larsp, evo2 or plus can only be tested on real hardware.
 
 ## Test on a C128
 

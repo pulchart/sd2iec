@@ -37,6 +37,8 @@
      sdwrite <n> <mode>   after n more written blocks the card reports an
                           error (1) or loses the data (2), 0: writes work.
                           Answers how many blocks were not written before.
+     rtc <hex>            connect a PCF8583 with these registers, without data it
+                          answers them. The clock does not run.
      lcd                  display on flag, 2 lines of 20 characters
      listen <dev> <sa> <hex>   LISTEN, secondary address, data with EOI
      talk <dev> <sa> <max>     TALK, secondary address, read until EOI
@@ -454,6 +456,75 @@ static uint8_t sd_exchange(uint8_t out) {
 
 
 /* ------------------------------------------------------------------------- */
+/*  PCF8583 clock of a larsp without a display: SCL PC6, SDA PC5             */
+/* ------------------------------------------------------------------------- */
+
+static uint8_t rtc[256], rtc_connected;
+static uint8_t rtc_low;                 /* the clock pulls SDA */
+static uint8_t rtc_byte, rtc_bits, rtc_reg;
+static enum { RTC_IDLE, RTC_ADDRESS, RTC_REGISTER, RTC_WRITE, RTC_READ } rtc_state;
+
+/* SCL and SDA as the port of the controller sets them, there are pull-ups */
+static uint8_t rtc_lines(void) {
+  return ~(mem[DDRC] & ~mem[PORTC]) & 0x60;
+}
+
+/* A byte from the controller is complete, answer with ACK if it is for the clock */
+static void rtc_received(void) {
+  rtc_low = 1;
+  switch (rtc_state) {
+  case RTC_ADDRESS:
+    if ((rtc_byte & 0xfe) != 0xa0) {
+      rtc_state = RTC_IDLE;
+      rtc_low   = 0;
+    } else {
+      rtc_state = rtc_byte & 1 ? RTC_READ : RTC_REGISTER;
+    }
+    break;
+  case RTC_REGISTER:
+    rtc_reg   = rtc_byte;
+    rtc_state = RTC_WRITE;
+    break;
+  default:
+    rtc[rtc_reg++] = rtc_byte;
+    break;
+  }
+}
+
+/* @old are the lines before the change */
+static void rtc_changed(uint8_t old) {
+  static uint8_t sending;
+  uint8_t now = rtc_lines(), scl = now & 0x40, sda = now & 0x20;
+
+  if (!rtc_connected || old == now)
+    return;
+  if (old & scl) {                      /* SDA changes while SCL is high: start or stop */
+    rtc_state = sda ? RTC_IDLE : RTC_ADDRESS;
+    rtc_bits  = rtc_low = sending = 0;
+  } else if (scl) {
+    if (++rtc_bits <= 8 && !sending)
+      rtc_byte = rtc_byte << 1 | !!sda;
+    else if (rtc_bits == 9 && sending && sda)
+      rtc_state = RTC_IDLE;             /* no ACK, this was the last byte */
+  } else if (old & 0x40 && rtc_state != RTC_IDLE) {
+    if (rtc_bits == 8 && !sending) {
+      rtc_received();
+    } else {
+      rtc_low = 0;
+      if (rtc_bits == 9) {
+        rtc_bits = 0;
+        sending  = rtc_state == RTC_READ;
+        if (sending)
+          rtc_byte = rtc[rtc_reg++];
+      }
+      if (sending && rtc_bits < 8)
+        rtc_low = !(rtc_byte << rtc_bits & 0x80);
+    }
+  }
+}
+
+
+/* ------------------------------------------------------------------------- */
 /*  I/O registers                                                            */
 /* ------------------------------------------------------------------------- */
 
@@ -501,6 +572,8 @@ static uint8_t read_mem(uint16_t addr) {
     val = 0xf8;
     if ((mem[PORTB] & 6) == 6)          /* the LCD drives the bus */
       val = (lcd_second ? lcd_out << 4 : lcd_out & 0xf0) | 8;
+    if (rtc_low)
+      val &= ~0x20;
     return (val & ~mem[DDRC]) | (mem[DDRC] & mem[PORTC] & 0xf8) | (iec_lines() & LINES);
 
   case PIND:                            /* PD2: no card, PD6: protected */
@@ -540,7 +613,7 @@ static uint8_t irq_delay;    /* no interrupt before the next instruction */
 
 static void write_mem(uint16_t addr, uint8_t val) {
   static const uint16_t prescaler2[] = { 0, 1, 8, 32, 64, 128, 256, 1024 };
-  uint8_t  old;
+  uint8_t  old, old_rtc;
   uint16_t n;
   int      selected;
 
@@ -569,9 +642,11 @@ static void write_mem(uint16_t addr, uint8_t val) {
   case PORTC:
   case PORTD:
     old      = iec_lines();
+    old_rtc  = rtc_lines();
     selected = sd_selected();
     mem[addr] = val;
     iec_changed(old);
+    rtc_changed(old_rtc);
     if (plus && selected && !sd_selected())
       sd_deselect();
     break;
@@ -1495,6 +1570,13 @@ static void host_main(void) {
       card_blocks_failed = 0;
       card_writes     = a;
       card_write_mode = b;
+    } else if (!strncmp(line, "rtc", 3)) {
+      if (sscanf(line, "rtc %s", hex) == 1) {
+        rtc_connected = 1;
+        parse_hex(hex, rtc);
+      }
+      len = 32;
+      memcpy(data, rtc, len);
     } else if (!strncmp(line, "lcd", 3)) {
       data[0] = lcd_on;
       memcpy(data + 1, lcd_ddram, 20);
