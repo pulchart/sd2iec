@@ -34,8 +34,11 @@ class Krill(Demo):
     FILES = {"%c%d NAME" % (letter, size): data(size, size) for letter, size in zip("ABCD", (1, 253, 254, 255))}
     FILES["LONG"] = data(5000)
 
-    def install(self, length=16, track=18):
-        """Start the loader and send the drive code. It has the length of a name and the track of the directory."""
+    def install(self, length=16, track=18, interrupt=None):
+        """Start the loader and send the drive code. It has the length of a name and the track of the directory.
+
+        interrupt: us from the start of the byte after which the drive looks for the code to the timer interrupt.
+        """
         crc, address, known = VERSIONS[self.version]
         self.old = self.number <= 146
         # the line for a request, the line of the busy drive, clock and data for a name
@@ -58,7 +61,9 @@ class Krill(Demo):
         hold = DATA if self.old or self.number in (159, 164) else ATN
         self.dev.bus(["l%d" % CLOCK, *self.step("p%d" % hold), "h%d" % CLOCK, *self.step()])
         if self.old:
-            self.clock_out(code, CLOCK, DATA)
+            # 46 us from the last edge of a byte to the next, the least of real demos on NTSC
+            steps = [self.clock_steps(part, CLOCK, DATA, pause=16) for part in (code[:240], code[240:])]
+            self.dev.bus(steps[0] + (["i%d" % interrupt] if interrupt else []) + steps[1])
         else:
             self.clock_out(code, DATA, CLOCK, start=hold == DATA, hold=ATN if hold == ATN else 0)
         self.dev.bus(["p%d" % self.idle])
@@ -172,6 +177,25 @@ class Krill(Demo):
         self.check("LON", "LONG")
         self.check("XYZ")
         self.uninstall()
+
+    @each("58", "146", "146 (resend)")
+    def test_krill_install(self, version):
+        """Krill's loader {} gets all of the drive code, also if the timer interrupt comes while it looks for it."""
+        self.version, self.number = version, int(version[:3])
+        image = D64()
+        image.add("CD", self.FILES["B253 NAME"])
+        image.sector(20, 2)[:2] = b"\x14\x05"
+        image.sector(20, 5)[:] = image.sector(18, 1)
+        image.sector(18, 1)[:] = bytes(256)
+        self.dev = self.start({"DISK.D64": image})
+        self.dev.command(8, "CD:DISK.D64")
+        # the end of the bytes after which it looks, a byte takes 256 us
+        for interrupt in [256 * byte + end for byte in (0, 1, 2, 7, 12) for end in range(200, 260, 5)]:
+            self.dev.transfers = 0
+            self.install(length=2, track=20, interrupt=interrupt)
+            self.ask("CD")
+            self.assertEqual(self.file(), self.FILES["B253 NAME"], interrupt)
+            self.uninstall()
 
     @each("58", "146")
     def test_krill_sector(self, version):

@@ -47,7 +47,8 @@
                           A line is 1 ATN, 2 DATA, 4 CLOCK, or a sum of them:
                           p<lines> pull these and release the others, l<lines>
                           h<lines> wait until all are low or high, m start to
-                          count the time, t<us> wait until then, r read the lines
+                          count the time, t<us> wait until then, i<us> wait
+                          until so long before the timer interrupt, r read the lines
      quit
 */
 
@@ -1351,6 +1352,12 @@ static int host_bus(char *steps, uint8_t *data) {
       host_wakeup = start + (uint64_t)(value * US(1));
       if (host_wakeup > cycles)
         swapcontext(&host_context, &cpu_context);
+      break;
+    case 'i':
+      host_wakeup = timer1_next - (uint64_t)(value * US(1));
+      while (host_wakeup <= cycles)
+        host_wakeup += timer1_period();
+      swapcontext(&host_context, &cpu_context);
       break;
     case 'r':
       data[len++] = iec_lines();
