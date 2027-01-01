@@ -38,7 +38,6 @@
 #include "fatops.h"
 #include "flags.h"
 #include "ff.h"
-#include "m2iops.h"
 #include "parser.h"
 #include "progmem.h"
 #include "uart.h"
@@ -1273,14 +1272,6 @@ void file_open(uint8_t secondary) {
 #ifdef CONFIG_MULTIDRIVE
  match_again:
 #endif
-#ifdef CONFIG_M2I
-  /* For M2I only: Remove trailing spaces from name */
-  if (partition[path.part].fop == &m2iops) {
-    res = ustrlen(fname);
-    while (--res && fname[res] == ' ')
-      fname[res] = 0;
-  }
-#endif
 
   /* Filename matching */
   if (opendir(&matchdh, &path))
@@ -1392,12 +1383,6 @@ void file_open(uint8_t secondary) {
         /* The old file, dent becomes the new one */
         cbmdirent_t dentcopy = dent;
 
-#ifdef CONFIG_M2I
-        /* Force fatops to create a new name based on the (long) CBM- */
-        /* name instead of creating one with the old SFN and no LFN.  */
-        if (dent.opstype == OPSTYPE_FAT || dent.opstype == OPSTYPE_FAT_X00)
-          dent.pvt.fat.realname[0] = 0;
-#endif
         if (!has_wildcard(fname) && (*fname != 160))
         {
            memset(&dent, 0, sizeof(dent));

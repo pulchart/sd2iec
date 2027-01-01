@@ -109,7 +109,6 @@ uint8_t image_write(uint8_t part, DWORD offset, void *buffer, uint16_t bytes, ui
 
 typedef enum {
    IMG_UNKNOWN = 0,
-   IMG_IS_M2I  = 1<<0,
    IMG_IS_DNP  = 1<<1,
    IMG_IS_D41  = 1<<2,
    IMG_IS_D71  = 1<<3,

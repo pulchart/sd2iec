@@ -26,9 +26,8 @@ FIXME: sprinkle mentions of IEEE488 where appropiate
 Deprecation notices
 ===================
 - M2I support
-   M2I support is off in all builds, it can be turned on with CONFIG_M2I=y.
-   It has been redundant since the introduction of transparent P00
-   support. To continue to use your M2I-format software, convert
+   M2I support was removed. It has been redundant since the introduction
+   of transparent P00 support. To use your M2I-format software, convert
    your files to P00 format (e.g. with m2itopc64.c) and set your device
    to extension mode 2 (XE2).
 
@@ -92,7 +91,7 @@ Supported commands:
     A:RH=foo  sets both
   Works on FAT and in Dxx images. In Dxx images hidden has an effect only
   with XH+, without it the command returns 31,SYNTAX ERROR when setting
-  hidden. Not supported in M2I images and on the EEPROM filesystem.
+  hidden. Not supported on the EEPROM filesystem.
 
 - L/EL/EU/XL/XU:
   Sets resp. clears the read-only flag. Locked files can't be scratched or
@@ -121,7 +120,7 @@ Supported commands:
     R-H:foo    sets name foo
     EH:foo,ba  same as D:, a path must not be given
     XH:foo,ba  same as D:
-  Not supported on FAT, in M2I images and on the EEPROM filesystem.
+  Not supported on FAT and on the EEPROM filesystem.
 
 - E?: File information
   E?:foo    reports what the file foo physically is on the medium via
@@ -136,8 +135,7 @@ Supported commands:
   this file in the current mode, N/A that this can't be said (x00
   files, and CVT files with XEC-).
   In a disk image the result is "81,CBM,0,0", "81,GEOS SEQ,0,0" or
-  "81,GEOS VLIR,0,0". M2I images and the EEPROM filesystem return
-  31,SYNTAX ERROR.
+  "81,GEOS VLIR,0,0". The EEPROM filesystem returns 31,SYNTAX ERROR.
   Useful to check what EC, ET and XE did to a file. Builds with
   CONFIG_EINFO_WITHOUT_NAMES only report the kind, CONFIG_NO_EINFO
   leaves E? out.
@@ -155,7 +153,7 @@ Supported commands:
     CD/foo/:bar  changes into foo\bar
     CD/foo/bar   dito
 
-  You can use wildcards anywhere in the path. To change into an M2I or D64
+  You can use wildcards anywhere in the path. To change into a disk
   image the image file must be the last component in the path, either
   after a slash or a colon character.
 
@@ -540,9 +538,9 @@ Supported commands:
              ends in .PRG, .SEQ, .USR or .REL gets an empty "{}" appended.
 
              For compatibility with existing programs that write D64 files,
-             PRG files that have D64, D41, D71, D81 or DNP (with CONFIG_M2I also
-             M2I) as an extension will always be written without an x00 header and without
-             any additional PRG file extension.
+             PRG files that have D64, D41, D71, D81 or DNP as an extension
+             will always be written without an x00 header and without any
+             additional PRG file extension.
 
   - XE+/XE-  Enable/disable extension hiding. If enabled, files in FAT with
              a PRG/SEQ/USR/REL extension will have their extension removed
@@ -571,8 +569,8 @@ Supported commands:
              file is renamed accordingly if possible. This flag can be
              saved in the EEPROM using XW, the default is XEC-.
 
-  - XInum    Switches the display mode for mountables files (i.e. disk images
-             and M2I). num can be 0, in which case the file will be shown
+  - XInum    Switches the display mode for mountables files (i.e. disk
+             images). num can be 0, in which case the file will be shown
              with its normal type in the directory or 1 which will show all
              mountable files as DIRectory entries (but they can still be
              accessed as files too) or 2 in which case they will show up
@@ -582,7 +580,7 @@ Supported commands:
 
              It may be useful to set it to 1 or 2 when using software that
              was originally written for CMD devices and which wouldn't
-             recognize disk images/M2I files as mountable on its own.
+             recognize disk images as mountable on its own.
              However, due to limitations of the current implementation of
              the CD command such software may still fail to mount a disk
              image with this option enabled.
@@ -1691,20 +1689,6 @@ subdirectories with this version of DirMaster. It is possible to fix
 this problem using a hex editor, but the exact process is beyond the scope
 of this document.
 
-M2I files:
-==========
-NOTICE: This needs a firmware built with CONFIG_M2I=y, no config enables
-        it. See the deprecation notices at the top of this file for
-        advice.
-
-With CONFIG_M2I sd2iec supports SEQ and USR files in this
-format in addition to PRG and DEL which were already implemented in MMC2IEC.
-For compatibility reasons the file type is not checked when opening files.
-Inside an M2I file the files are always shown as 0 (DEL) or 1 blocks
-because calling stat for every file was slowing down the directory listing
-too much. For compatibility with existing M2I files the data files do not
-use P00 headers even when the file type is SEQ or USR.
-
 REL files:
 ==========
 Partial REL file support is implemented. It should work fine for existing
@@ -1751,8 +1735,8 @@ is a CVT.
   gets the name, date and flags from the CVT. If the conversion is not
   possible the PRG file is kept and the error channel says why.
   Appending (,A), modifying (,M) and REL files (,L) are not possible
-  with ,V (31,SYNTAX ERROR). M2I images and the EEPROM file system have
-  no CVT support (31,SYNTAX ERROR).
+  with ,V (31,SYNTAX ERROR). The EEPROM file system has no
+  CVT support (31,SYNTAX ERROR).
 
 - VLIR records
   Single records of a VLIR file can be read with P, either on a channel

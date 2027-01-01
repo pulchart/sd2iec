@@ -50,9 +50,6 @@
 /* Internal file types used for the partition directory */
 #define TYPE_NAT 8
 
-/* Internal file type used to force files without header on FAT (for M2I) */
-#define TYPE_RAW 15
-
 /* Pseudo type for change_type (ET:name,V): the file is a GEOS CVT. It is */
 /* the index of "CVT" in filetypes[], a file never has this type.         */
 #define TYPE_CVT 14
@@ -157,7 +154,6 @@ typedef enum {
   OPSTYPE_FAT,
   OPSTYPE_FAT_X00,  /* X00 files can never be disk images */
                     /* and should match case-sensitive    */
-  OPSTYPE_M2I,
   OPSTYPE_DXX,
   OPSTYPE_EEFS
 #ifdef CONFIG_CVT
@@ -180,7 +176,6 @@ typedef enum {
  * @pvt.fat.cluster : Start cluster of the entry
  * @pvt.fat.realname: Actual 8.3 name of the file (preferred if present)
  * @pvt.dxx.dh      : Dxx directory handle for the dir entry of this file
- * @pvt.m2i.offset  : Offset in the M2I file
  *
  * This structure holds a CBM filename, its type and its size. The typeflags
  * are almost compatible to the file type byte in a D64 image, but the splat
@@ -213,9 +208,6 @@ typedef struct {
     struct {
       struct d64dh dh;
     } dxx;
-    struct {
-      uint16_t offset;
-    } m2i;
 #ifdef CONFIG_MD_CONTAINERS
     struct {
       uint8_t  num;             /* partition number */
@@ -247,7 +239,6 @@ typedef struct d64fh {
  * struct dh_t - union of all directory handles
  * @part: partition number for the handle
  * @fat : fat directory handle
- * @m2i : m2i directory handle (offset of entry in the file)
  * @d64 : d64 directory handle
  *
  * This is a union of directory handles for all supported file types
@@ -258,7 +249,6 @@ typedef struct dh_s {
   uint8_t part;
   union {
     DIRC         fat;
-    uint16_t     m2i;
 #ifdef CONFIG_MD_CONTAINERS
     uint16_t     ctr;           /* next partition table entry */
 #endif
