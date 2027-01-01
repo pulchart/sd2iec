@@ -117,6 +117,7 @@ void system_init_late(void) {
 
 /* Put MCU into low-power mode */
 void system_sleep(void) {
+  sei(); /* takes effect after the next instruction, so no interrupt is missed */
   sleep_cpu();
 }
 

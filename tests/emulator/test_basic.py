@@ -123,6 +123,15 @@ class Board(TestCase):
         dev.press(NEXT, 2600)
         self.assertEqual(dev.load(8, "GAME.PRG"), DATA)
 
+    def test_short_attention(self):
+        """The bus is free after a short ATN, also if it comes just before the device sleeps."""
+        dev = self.start({})
+        for us in range(0, 150, 3):                         # after the timer interrupt, which ends the sleep
+            dev.bus(["i%d" % (10000 - us), "p5", "m", "t1300", "p0"])
+            dev.run(25)
+            self.assertEqual(dev.bus(["r"])[0], 7, us)
+        self.assertStatus(dev.status(8), 73)
+
     def test_card_change(self):
         """Take the card out and put it back."""
         dev = self.start({"GAME.PRG": DATA})
