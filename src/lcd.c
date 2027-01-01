@@ -100,6 +100,21 @@ static void toggle_e(void)
 }
 
 
+/* Write the low four bits to the data pins */
+static void lcd_write_nibble(uint8_t data)
+{
+    LCD_DATA3_PORT &= ~_BV(LCD_DATA3_PIN);
+    LCD_DATA2_PORT &= ~_BV(LCD_DATA2_PIN);
+    LCD_DATA1_PORT &= ~_BV(LCD_DATA1_PIN);
+    LCD_DATA0_PORT &= ~_BV(LCD_DATA0_PIN);
+    if(data & 0x08) LCD_DATA3_PORT |= _BV(LCD_DATA3_PIN);
+    if(data & 0x04) LCD_DATA2_PORT |= _BV(LCD_DATA2_PIN);
+    if(data & 0x02) LCD_DATA1_PORT |= _BV(LCD_DATA1_PIN);
+    if(data & 0x01) LCD_DATA0_PORT |= _BV(LCD_DATA0_PIN);
+    lcd_e_toggle();
+}
+
+
 /*************************************************************************
 Low-level function to write byte to LCD controller
 Input:    data   byte to write to LCD
@@ -122,33 +137,31 @@ static void lcd_write(uint8_t data,uint8_t rs)
     DDR(LCD_DATA2_PORT) |= _BV(LCD_DATA2_PIN);
     DDR(LCD_DATA3_PORT) |= _BV(LCD_DATA3_PIN);
 
-    /* output high nibble first */
-    LCD_DATA3_PORT &= ~_BV(LCD_DATA3_PIN);
-    LCD_DATA2_PORT &= ~_BV(LCD_DATA2_PIN);
-    LCD_DATA1_PORT &= ~_BV(LCD_DATA1_PIN);
-    LCD_DATA0_PORT &= ~_BV(LCD_DATA0_PIN);
-    if(data & 0x80) LCD_DATA3_PORT |= _BV(LCD_DATA3_PIN);
-    if(data & 0x40) LCD_DATA2_PORT |= _BV(LCD_DATA2_PIN);
-    if(data & 0x20) LCD_DATA1_PORT |= _BV(LCD_DATA1_PIN);
-    if(data & 0x10) LCD_DATA0_PORT |= _BV(LCD_DATA0_PIN);
-    lcd_e_toggle();
-
-    /* output low nibble */
-    LCD_DATA3_PORT &= ~_BV(LCD_DATA3_PIN);
-    LCD_DATA2_PORT &= ~_BV(LCD_DATA2_PIN);
-    LCD_DATA1_PORT &= ~_BV(LCD_DATA1_PIN);
-    LCD_DATA0_PORT &= ~_BV(LCD_DATA0_PIN);
-    if(data & 0x08) LCD_DATA3_PORT |= _BV(LCD_DATA3_PIN);
-    if(data & 0x04) LCD_DATA2_PORT |= _BV(LCD_DATA2_PIN);
-    if(data & 0x02) LCD_DATA1_PORT |= _BV(LCD_DATA1_PIN);
-    if(data & 0x01) LCD_DATA0_PORT |= _BV(LCD_DATA0_PIN);
-    lcd_e_toggle();
+    lcd_write_nibble(data >> 4);             /* high nibble first */
+    lcd_write_nibble(data);
 
     /* all data pins high (inactive) */
     LCD_DATA0_PORT |= _BV(LCD_DATA0_PIN);
     LCD_DATA1_PORT |= _BV(LCD_DATA1_PIN);
     LCD_DATA2_PORT |= _BV(LCD_DATA2_PIN);
     LCD_DATA3_PORT |= _BV(LCD_DATA3_PIN);
+}
+
+
+/* Read four bits from the data pins */
+static uint8_t lcd_read_nibble(void)
+{
+    uint8_t data = 0;
+
+    lcd_e_high();
+    lcd_e_delay();
+    if ( PIN(LCD_DATA0_PORT) & _BV(LCD_DATA0_PIN) ) data |= 0x01;
+    if ( PIN(LCD_DATA1_PORT) & _BV(LCD_DATA1_PIN) ) data |= 0x02;
+    if ( PIN(LCD_DATA2_PORT) & _BV(LCD_DATA2_PIN) ) data |= 0x04;
+    if ( PIN(LCD_DATA3_PORT) & _BV(LCD_DATA3_PIN) ) data |= 0x08;
+    lcd_e_low();
+
+    return data;
 }
 
 
@@ -174,26 +187,10 @@ static uint8_t lcd_read(uint8_t rs)
     DDR(LCD_DATA2_PORT) &= ~_BV(LCD_DATA2_PIN);
     DDR(LCD_DATA3_PORT) &= ~_BV(LCD_DATA3_PIN);
 
-    /* read high nibble first */
-    lcd_e_high();
-    lcd_e_delay();
-    data = 0;
-    if ( PIN(LCD_DATA0_PORT) & _BV(LCD_DATA0_PIN) ) data |= 0x10;
-    if ( PIN(LCD_DATA1_PORT) & _BV(LCD_DATA1_PIN) ) data |= 0x20;
-    if ( PIN(LCD_DATA2_PORT) & _BV(LCD_DATA2_PIN) ) data |= 0x40;
-    if ( PIN(LCD_DATA3_PORT) & _BV(LCD_DATA3_PIN) ) data |= 0x80;
-    lcd_e_low();
-
+    /* high nibble first */
+    data = lcd_read_nibble() << 4;
     lcd_e_delay();                           /* Enable 500ns low       */
-
-    /* read low nibble */
-    lcd_e_high();
-    lcd_e_delay();
-    if ( PIN(LCD_DATA0_PORT) & _BV(LCD_DATA0_PIN) ) data |= 0x01;
-    if ( PIN(LCD_DATA1_PORT) & _BV(LCD_DATA1_PIN) ) data |= 0x02;
-    if ( PIN(LCD_DATA2_PORT) & _BV(LCD_DATA2_PIN) ) data |= 0x04;
-    if ( PIN(LCD_DATA3_PORT) & _BV(LCD_DATA3_PIN) ) data |= 0x08;
-    lcd_e_low();
+    data |= lcd_read_nibble();
 
     return data;
 }
@@ -232,14 +229,11 @@ static inline void lcd_newline(uint8_t pos)
 {
     register uint8_t addressCounter;
 
-	if (lcd_autodetect)
-	{
     if ( pos < (LCD_START_LINE2) )
         addressCounter = LCD_START_LINE2;
     else
         addressCounter = LCD_START_LINE1;
     lcd_command((1<<LCD_DDRAM)+addressCounter);
-	}
 }/* lcd_newline */
 
 
@@ -286,15 +280,11 @@ Returns:  none
 *************************************************************************/
 void lcd_gotoxy(uint8_t x, uint8_t y)
 {
-	if (lcd_autodetect)
-	{
-
     if ( y==0 )
-        lcd_command((1<<LCD_DDRAM)+LCD_START_LINE1+x);
+        x += LCD_START_LINE1;
     else
-        lcd_command((1<<LCD_DDRAM)+LCD_START_LINE2+x);
-	}
-
+        x += LCD_START_LINE2;
+    lcd_command((1<<LCD_DDRAM)+x);
 }/* lcd_gotoxy */
 
 
@@ -303,13 +293,10 @@ Clear display and set cursor to home position
 *************************************************************************/
 void lcd_clrscr(void)
 {
-	if (lcd_autodetect)
-	{
-		lcd_command(1<<LCD_CLR);
+	lcd_command(1<<LCD_CLR);
 #ifdef CONFIG_LCD_WS0010
-		lcd_command(1<<LCD_DDRAM);   /* back to DDRAM after clear */
+	lcd_command(1<<LCD_DDRAM);   /* back to DDRAM after clear */
 #endif
-	}
 }
 
 
@@ -347,12 +334,8 @@ void lcd_puts(const char *s)
 {
     register char c;
 
-	if (lcd_autodetect)
-	{
-	    while ( (c = *s++) ) {
-		    lcd_putc(c);
-		}
-	}
+	while ( (c = *s++) )
+		lcd_putc(c);
 
 }/* lcd_puts */
 
@@ -367,12 +350,8 @@ void lcd_puts_p(const char *progmem_s)
 {
     register char c;
 
-	if (lcd_autodetect)
-	{
-	    while ( (c = pgm_read_byte(progmem_s++)) ) {
-		    lcd_putc(c);
-		}
-	}
+	while ( (c = pgm_read_byte(progmem_s++)) )
+		lcd_putc(c);
 
 }/* lcd_puts_p */
 
@@ -481,6 +460,7 @@ void lcd_init(uint8_t dispAttr)
 	}
 #endif
 
+#ifndef CONFIG_LCD_WS0010
 	switch(lcd_autodetect)
 	{
 	default:
@@ -503,6 +483,7 @@ void lcd_init(uint8_t dispAttr)
 		// sorry, but seems no LCD is attached!
 		break;
 	}
+#endif
 	
 	lcd_command(LCD_DISP_OFF);              /* display off                  */
     lcd_clrscr();                           /* display clear                */

@@ -32,7 +32,7 @@
 
 #define DS_INIT()     lcd_init(LCD_DISP_ON)
 #define DS_BOOT()     lcd_boot()
-#define DS_READY()    lcd_ready(device_address)
+#define DS_READY()    lcd_ready()
 #define DS_ERROR(A)   lcd_error(A)
 #define DS_STATUS(N,V,M) lcd_status(N,V,M)
 #define DS_LOAD(A)    lcd_show_name(1, 'L', (const char *)(A))
@@ -50,7 +50,7 @@ uint8_t lcd_wake(void);
 
 void lcd_boot(void);
 void lcd_clrline(int line);
-void lcd_ready(uint8_t device);
+void lcd_ready(void);
 void lcd_error(const uint8_t *msg);
 void lcd_status(uint8_t num, uint8_t value, const uint8_t *msg);
 void lcd_path(const char *path);

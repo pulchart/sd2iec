@@ -31,8 +31,6 @@
 #include <util/delay.h>
 #include <string.h>
 
-static uint8_t lcdcontrast;  // andi6510: LCD contrast setting
-
 /* Suppress directory, error and READY updates while an image is exchanged */
 static uint8_t hold;
 
@@ -118,41 +116,36 @@ void lcd_clrline(int line)
 	if (line < 2)
 		scroll[line].len = 0;
 
-	if (lcd_controller_type() != 0)
-	{
-		lcd_gotoxy(0,line);
+	lcd_gotoxy(0,line);
+	for (uint8_t i=0; i < LCD_DISP_LENGTH; i++)
+		lcd_putc(0x20);
+	lcd_gotoxy(0,line);
+}
 
-		for (int i=0; i < LCD_DISP_LENGTH; i++)
-		{
-    		lcd_putc(0x20);
-		}
-		lcd_gotoxy(0,line);
-	}
+/* Show a number with two digits */
+static void lcd_put2(uint8_t n)
+{
+	lcd_putc('0' + n / 10);
+	lcd_putc('0' + n % 10);
 }
 
 
 static void lcd_cmdseq(char * cmdseq)
 {
-	if (lcd_controller_type() != 0)
-	{
-		lcd_command(cmdseq[0]);
-		lcd_puts(cmdseq+1);
-	}
+	lcd_command(cmdseq[0]);
+	lcd_puts(cmdseq+1);
 }
 
 static void lcd_setCustomChars(void)
 {
 	char * progmem_s;
 
-	if (lcd_controller_type() != 0)
+	lcd_command(0x40);  // write to CGRAM
+	progmem_s  = (char *) mychars;
+	for (int i=0;i<64;i++)
 	{
-		lcd_command(0x40);  // write to CGRAM
-		progmem_s  = (char *) mychars;
-		for (int i=0;i<64;i++)
-		{
-		  _delay_us(64);
-		  lcd_data( pgm_read_byte(progmem_s++) );
-		}
+	  _delay_us(64);
+	  lcd_data( pgm_read_byte(progmem_s++) );
 	}
 }
 
@@ -182,33 +175,29 @@ static void lcd_eee(void)
 
 static void lcd_logo(void)
 {
-	if (lcd_controller_type() != 0)
-	{
-		lcd_setCustomChars();
-		lcd_clrscr();
-		lcd_putc(0); // andi6510 - initally the character 8 was set but on my DOG-M display this was not the correct one...
-		lcd_putc(1);
-		lcd_putc(2);
-		lcd_gotoxy(0,1);
-		lcd_putc(3);
-		lcd_putc(4);
-		lcd_putc(5);
-		lcd_gotoxy(4,0);
-		lcd_puts_p(PSTR("Commodore"));
-		lcd_gotoxy(4,1);
-		lcd_puts_p(PSTR("never dies!"));
-	}
+	lcd_setCustomChars();
+	lcd_clrscr();
+	lcd_putc(0); // andi6510 - initally the character 8 was set but on my DOG-M display this was not the correct one...
+	lcd_putc(1);
+	lcd_putc(2);
+	lcd_gotoxy(0,1);
+	lcd_putc(3);
+	lcd_putc(4);
+	lcd_putc(5);
+	lcd_gotoxy(4,0);
+	lcd_puts_p(PSTR("Commodore"));
+	lcd_gotoxy(4,1);
+	lcd_puts_p(PSTR("never dies!"));
 }
 
-void lcd_ready(uint8_t dev_addr)
+void lcd_ready(void)
 {
-	if (lcd_controller_type() != 0 && !hold)
+	if (!hold)
 	{
 		lcd_activity();
 		lcd_clrline(1);
 		lcd_puts_p(PSTR("READY:"));
-		lcd_putc('0' + dev_addr / 10);
-		lcd_putc('0' + dev_addr % 10);
+		lcd_put2(device_address);
 	}
 }
 
@@ -230,7 +219,7 @@ void lcd_status(uint8_t num, uint8_t value, const uint8_t *msg)
 	char *p = buf;
 	uint8_t len;
 
-	if (lcd_controller_type() == 0 || hold)
+	if (hold)
 		return;
 
 	if (num == ERROR_SCRATCHED || num == ERROR_PARTITION_SELECTED) {
@@ -335,7 +324,7 @@ void lcd_scroll_poll(void)
 #endif
 
 	if (status_shown && time_after(getticks(), status_end))
-		lcd_ready(device_address);
+		lcd_ready();
 
 	for (l = 0; l < 2; l++) {
 		uint8_t len = scroll[l].len;
@@ -360,18 +349,20 @@ void lcd_scroll_poll(void)
 	}
 }
 
+#ifndef CONFIG_LCD_WS0010
 static void lcd_contrast(uint8_t contrast)
 {
 	// andi6510: in case we have a st7036 LCD set contrast value by software
 	if (lcd_controller_type() == 7)
 	{
-		lcdcontrast = contrast;
 		lcd_command(0x29); // activate instruction table 1
 		lcd_command(0x50 | ((0x30 & contrast) >> 4)); // icon off, booster off, contrast XX....
 		lcd_command(0x70 |  (0x0F & contrast)      ); // contrast ...XXXX
 		lcd_command(0x28); // activate instruction table 0
 	}
 }
+#endif
+
 static void lcd_title(void)
 {
 	lcd_clrline(0);
@@ -403,8 +394,7 @@ void lcd_boot(void)
 	lcd_logo();
 	_delay_ms(1000);
 	lcd_title();
-	lcd_ready(device_address);
-	lcd_activity();
+	lcd_ready();
 }
 
 void lcd_error(const uint8_t *msg)
@@ -481,9 +471,10 @@ uint8_t lcd_xcommand(uint8_t *cmd)
 			return 1;
 		lcd_clrline(1);
 		lcd_puts_p(PSTR("Contrast: "));
-		lcd_putc('0' + num / 10);
-		lcd_putc('0' + num % 10);
+		lcd_put2(num);
+#ifndef CONFIG_LCD_WS0010
 		lcd_contrast(num);
+#endif
 		break;
 	}
 	return 0;
