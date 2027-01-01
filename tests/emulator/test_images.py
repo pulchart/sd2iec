@@ -311,6 +311,59 @@ class Images(TestCase):
         image.check()
         self.assertEqual(list(image.files()), ["TWO"])
 
+    def test_long_names(self):
+        """A new name with more than 16 letters is cut, the rest of the entry stays."""
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" * 4
+        for size in 17, 24, 100:
+            disk = D64()
+            disk.add("ONE", SHORT)
+            with self.subTest(size):
+                dev = self.start({"DISK.D64": disk})
+                dev.command(8, "CD:DISK.D64")
+                before = self.card.image("DISK.D64").sector(18, 1)[:32]
+                self.assertStatus(dev.command(8, "R:%s=ONE" % letters[:size]), 0)
+                after = self.card.image("DISK.D64").sector(18, 1)[:32]
+                self.assertEqual(bytes(after), bytes(before[:5]) + letters[:16].encode() + bytes(before[21:]))
+
+    def test_long_directory_name(self):
+        """MD in a DNP with a name of more than 16 letters does the same as with the first 16."""
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" * 3
+        images = []
+        for size in 16, 17, 24, 70:
+            dev = self.start({})
+            self.assertStatus(dev.command(8, "N:DISK.DNP,003"), 0)
+            self.assertStatus(dev.command(8, "CD:DISK.DNP"), 0)
+            self.assertStatus(dev.command(8, "N:NAME,AB"), 0)
+            self.assertStatus(dev.command(8, "MD:" + letters[:size]), 0)
+            image = self.card.image("DISK.DNP", DNP)
+            image.check()
+            images.append(bytes(image.data))
+        for image in images[1:]:
+            self.assertTrue(image == images[0])
+
+    def test_wrong_block_counters(self):
+        """SAVE gives 72 if the BAM counts free blocks that are not there, no file changes."""
+        data = (DATA * 40)[:356 * 254]
+        disk = D64()
+        disk.add("ONE", data)
+        for track in range(1, 36):
+            if track != 18:
+                counter, bits = disk.bam(track)
+                counter[0] = 5
+                bits[:] = b"\0\0\x10" if track == 17 else bytes(3)
+        dev = self.start({"DISK.D64": disk})
+        dev.command(8, "CD:DISK.D64")
+        self.assertStatus(dev.save(8, "NEW", DATA[:3000]), 72)
+        self.assertEqual(self.card.image("DISK.D64").file("ONE"), data)
+
+    def test_name_of_a_dnp(self):
+        """$=P shows the name of a DNP without the characters that fill it."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:NATIVE.DNP,001"), 0)
+        self.assertStatus(dev.command(8, "CD:NATIVE.DNP"), 0)
+        self.assertStatus(dev.command(8, "N:NAME,AB"), 0)
+        self.assertIn("NAME", dev.directory(8, "$=P")[1])
+
     def test_path_with_shifted_letters(self):
         """Enter an image by a path with a shifted letter in the extension."""
         dev = self.start({"SUB/DISK.D64": D64("GAMES")})

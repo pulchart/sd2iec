@@ -252,6 +252,12 @@ static uint16_t sector_lba(uint8_t part, uint8_t track, const uint8_t sector) {
   }
 }
 
+/* copy a name into a field of an image, a longer one is cut */
+static void copy_padded(uint8_t *dst, const uint8_t *name) {
+  for (uint8_t i = 0; i < CBM_NAME_LENGTH; i++)
+    *dst++ = *name ? *name++ : 0xa0;
+}
+
 /**
  * sector_offset - Transform a track/sector pair into a D64 offset
  * @part  : partition number
@@ -1019,18 +1025,18 @@ static uint8_t get_next_sector(uint8_t part, uint8_t *track, uint8_t *sector) {
 
   /* Increase distance until an empty sector is found */
   tries = 99;
-  while (is_free(part,*track,*sector) <= 0 && tries--) {
+  while (is_free(part,*track,*sector) <= 0) {
+    if (!--tries) {                     /* the counter of the track is wrong */
+      if (current_error == ERROR_OK)
+        set_error(ERROR_DISK_FULL);
+      return 1;
+    }
     *sector += 1;
     if (*sector >= d64_sectors_per_track(part, *track))
       *sector = 0;
   }
 
-  if (tries)
-    return 0;
-
-  if (current_error == ERROR_OK)
-    set_error(ERROR_DISK_FULL);
-  return 1;
+  return 0;
 }
 
 /**
@@ -1697,7 +1703,7 @@ static uint8_t d64_getdisklabel(uint8_t part, uint8_t *label) {
   /* Zero-terminate label */
   uint8_t *ptr = label+16;
   *ptr-- = 0;
-  while (ptr != label && *ptr == ' ')
+  while (ptr != label && (*ptr == ' ' || *ptr == 0xa0))
     *ptr-- = 0;
 
   return 0;
@@ -2227,7 +2233,6 @@ static uint8_t d64_cvt_write_cleanup(buffer_t *buf);
 
 static void d64_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf, uint8_t append) {
   dh_t dh;
-  uint8_t *ptr;
 
 #ifdef CONFIG_CVT
   uint8_t cvt = 0;
@@ -2293,9 +2298,7 @@ static void d64_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer
   /* Create directory entry in ops_scratch */
   uint8_t *name = dent->name;
   memset(ops_scratch + 2, 0, sizeof(ops_scratch) - 2);  /* Don't overwrite the link pointer! */
-  memset(ops_scratch + DIR_OFS_FILE_NAME, 0xa0, CBM_NAME_LENGTH);
-  ptr = ops_scratch + DIR_OFS_FILE_NAME;
-  while (*name) *ptr++ = *name++;
+  copy_padded(ops_scratch + DIR_OFS_FILE_NAME, name);
   ops_scratch[DIR_OFS_FILE_TYPE] = type;
 
   /* Find a free sector and allocate it */
@@ -2879,8 +2882,6 @@ static void d64_write_sector(buffer_t *buf, uint8_t part, uint8_t track, uint8_t
 }
 
 static void d64_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
-  uint8_t *ptr;
-
   if (d64_locked(path->part))
     return;
 
@@ -2888,9 +2889,7 @@ static void d64_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   if (read_entry(path->part, &dent->pvt.dxx.dh, ops_scratch))
     return;
 
-  memset(ops_scratch + DIR_OFS_FILE_NAME, 0xa0, CBM_NAME_LENGTH);
-  ptr = ops_scratch + DIR_OFS_FILE_NAME;
-  while (*newname) *ptr++ = *newname++;
+  copy_padded(ops_scratch + DIR_OFS_FILE_NAME, newname);
 
   write_entry(path->part, &dent->pvt.dxx.dh, ops_scratch, 1);
 }
@@ -3011,7 +3010,7 @@ static void d64_mkdir(path_t *path, uint8_t *dirname) {
   cbmdirent_t dent;
   int8_t res;
   uint8_t h_track,h_sector,d_track,d_sector;
-  uint8_t *ptr, *name;
+  uint8_t *ptr;
 
   if ((partition[path->part].imagetype & D64_TYPE_MASK) != D64_TYPE_DNP) {
     set_error(ERROR_SYNTAX_UNABLE);
@@ -3100,9 +3099,7 @@ static void d64_mkdir(path_t *path, uint8_t *dirname) {
   *ptr++ = dh.dir.d64.entry * 32 + 2;
 
   /* Fill name and ID */
-  ptr = buf->data + DNP_LABEL_OFFSET;
-  name = dirname;
-  while (*name) *ptr++ = *name++;
+  copy_padded(buf->data + DNP_LABEL_OFFSET, dirname);
 
   ptr = buf->data + DNP_ID_OFFSET;
   *ptr++ = dirname[0];
@@ -3130,10 +3127,7 @@ static void d64_mkdir(path_t *path, uint8_t *dirname) {
   /* Create the directory entry */
   /* FIXME: Isn't similiar code duplicated in open_write and rename? */
   memset(ops_scratch + 2, 0, sizeof(ops_scratch) - 2);
-  memset(ops_scratch + DIR_OFS_FILE_NAME, 0xa0, CBM_NAME_LENGTH);
-
-  ptr = ops_scratch + DIR_OFS_FILE_NAME;
-  while (*dirname) *ptr++ = *dirname++;
+  copy_padded(ops_scratch + DIR_OFS_FILE_NAME, dirname);
 
   ops_scratch[DIR_OFS_FILE_TYPE] = TYPE_DIR | FLAG_SPLAT;
   ops_scratch[DIR_OFS_TRACK]     = h_track;
@@ -3840,7 +3834,6 @@ static void d64_set_headername(path_t *path, uint8_t *newname, uint8_t *newid) {
   uint8_t sector = 0;
   uint8_t buffer[16];
   uint32_t offset;
-  uint8_t len;
 
   if (d64_locked(part))
     return;
@@ -3854,9 +3847,7 @@ static void d64_set_headername(path_t *path, uint8_t *newname, uint8_t *newid) {
 
   offset = sector_offset(part, path->dir.dxx.track, sector);
 
-  memset(buffer, 0xa0, sizeof(buffer));
-  len = ustrlen(newname);
-  memcpy(buffer, newname, len);
+  copy_padded(buffer, newname);
   if (image_write(part, offset + get_param(part, LABEL_OFFSET), buffer, 16, 1))
     return;
 
