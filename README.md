@@ -9,59 +9,50 @@ sd2iec firmware with support for parallel HD44780 and ST7036 character LCDs and 
 
 LCD code copied from SvOlli/sd2iec-lcd and adapted to current thierer/sd2iec, with small improvements and cleanup.
 
-## What's new
+## Features
 
-All together:
+This is what the current version can do. What changed in each version is in the [releases](https://github.com/pulchart/sd2iec/releases), and which board has which function is under [Builds](#builds).
 
-### Display
+### Displays
 
-- Parallel HD44780 and ST7036 LCDs and WS0010 OLED displays, the OLED dims after inactivity, `XOn` sets the time
-- Scrolling of names and long error messages, the long file name of a mounted image, no flashing of the directory or an error when the image is changed with Next and Prev
-- Line 2 shows statuses below 20 for a few seconds with the prefix `I:`: files scratched, selected partition, answers of the X commands
+- Parallel HD44780 and ST7036 LCDs and WS0010 OLED displays, see [Display](#display)
+- Long names and error messages scroll, a mounted image shows its long file name
+- The OLED dims after inactivity, `XOn` sets the time
 
-### Base
+### Disk images
 
-- FatFs updated to R0.16
+- D64, D67, D71, D80, D81, D82 and DNP images can be mounted, created with `N`, and checked and repaired with `V`
+- Container images D1M, D2M, D4M, RL (tech preview) and DHD with all their partitions, see [Container images](#container-images)
+- `D<dst>=<src>` copies a whole disk image to another drive
 
-### Boards and images
+### Drives and devices
 
-- Boards `petSD+` and `cbmSD-mini` (configs `petSD+` and `cbmSDmini`) with an on-board display and menu, the bus (IEC or IEEE-488) is selected at runtime
-- D80 and D82 disk images (8050 and 8250) in all builds
-- `N:name.dnp,nnn` creates a DNP image (CMD native partition with subdirectories) with nnn tracks, 001 to 255
-- Partition listing filtered by image type, `$=P:*=N`
-- D67 disk images (2040/3040 with DOS 1), build option `CONFIG_D67`, the same format as in NODISKEMU
-- GEOS files as CVT on FAT, the `,V` open mode, `CCVT` and single VLIR records with `P`, build option `CONFIG_CVT`, see [GEOS files and CVT](#geos-files-and-cvt)
-- Drive identity: a D64/D71/D81 answers `M-R` as a 1541/1571/1581 with its own rom file, `XR=` forces one, build option `CONFIG_MD_IDENT`, see [Drive identity](#drive-identity)
-- `D<dst>=<src>` duplicates a disk image onto another drive of the same type and size, e.g. a partition of a container into an image file, build option `CONFIG_CMD_DUPLICATE`
-- M2I files are no longer supported, x00 files replaced them long ago: convert them to P00 files and use `XE2`
-- LP devices: an address records everything sent to it in a file, like a printer, build option `CONFIG_MD_LP`
-- Container images (D1M, D2M, D4M, RL as tech preview, DHD) as devices with all their partitions, build options `CONFIG_MD_CONTAINERS` and `CONFIG_MD_DHD`
-- Multiple drives: up to 8 bus addresses with their own drives (directories or disk images), set up in `DRIVES.CFG` or with `XV`, build option `CONFIG_MULTIDRIVE`, see [Multiple drives](#multiple-drives)
-- `E?:name` shows what a file physically is: type extension, x00, CVT, long and 8.3 name, and whether the name is the one sd2iec would write
-- Command log for debugging: `XK+` writes the bus commands, OPENs and the answers to `CMDLOG.TXT`, build option `CONFIG_CMD_LOG`
+- Up to 8 device addresses, each with its own directories or disk images, set up in `DRIVES.CFG` or with `XV`, see [Multiple drives](#multiple-drives)
+- LP devices record everything sent to an address in a file, like a printer, see [LP devices](#lp-devices)
+- Programs that ask for the drive type see a 1541, 1571 or 1581 that fits the mounted image, see [Drive identity](#drive-identity)
+- `petSD+` and `cbmSD-mini` work on the IEC and the IEEE-488 bus and have a menu on their display
 
-### Commands and names
+### Files
 
-- Extension mode 5 (`XE5`): any PETSCII name on FAT, written as `{HH}` escapes where FAT cannot store a character. File names with more than one dot, x00 names longer than 8 characters, directories starting with a dot are listed
-- Commands `A:`, `L`/`EL`/`EU`, `EH`, `R-H` and `D:` for attributes, locking and hiding of files and the header, `EL:$` locks a whole disk image
-- `XN+`/`XN-` fast format, `XET+`/`XET-` strict file type check, `XEL`/`XEU` lock of the extension settings, `XH+`/`XH-` hidden files in images
-- `ET:name,t` changes the file type, `EC` converts a file to a temporary name and back to switch the extension mode of a directory tree, `XEB` marks mode 5 names with `{}` so the other modes read them (builds with `CONFIG_XEB`)
+- Extension modes 0 to 5 select how C64 names and types are stored on the card, mode 5 keeps any PETSCII name, see [File names and extension modes](#file-names-and-extension-modes)
+- GEOS files are stored as CVT and copied to and from disk images, see [GEOS files and CVT](#geos-files-and-cvt)
+- Attributes, locking, hidden files, changing the file type and the conversion between extension modes, see [Commands](#commands)
+- M2I files are not supported. Convert them to P00 files and use `XE2`
 
-### Fastloaders
+### Fast loaders
 
-- New: ULoad Model 4 (Ultima IV Remastered, D64, D71 and D81 images), Another World and Wings of Fury (need a 1541 ROM image set with `XR`)
-- New: GMA, the fastloader of the disk versions of Elite (tried with Elite 64, Elite 128 v2 and Elite Unbound), cracks with their own loader are not supported
-- New: TCS, the fastloader of the TCS version of Elite 64 (`elite64tcs.d64`)
-- New: the TURBOBOOT of Wheels 64 4.4 on a 1581 disk ("Turbo81")
-- ULoad Model 3 (Ultima 3 Gold): the D71 and D81 versions are detected, the display keeps scrolling while the loader waits
-- A long key press leaves a fastloader on boards with a display, `M-R $FEA0` answers as a 1581 on D81 images
+All release builds have the same fast loaders:
 
-### Fixes
+- General: JiffyDOS, Turbodisk, Hypra-Load, Epyx FastLoad, Final Cartridge III, EXOS, Action Replay 6, DreamLoad, ELoad, ULoad Model 3 and 4, N0SDOS, Nippon and Ultraboot
+- GEOS and Wheels, also the TURBOBOOT of Wheels 64
+- Games: Another World, Wings of Fury, G.I. Joe, Maniac Mansion and Zak McKracken, Sam's Journey, Elite (GMA and TCS)
+- Demos: Krill's loader, Bitfire, BoozeLoader, Sparkle and Spindle
 
-- `COPY` checks all sources before it creates the target, `N` refuses `*`, `?`, `=` and `"` in a name, wildcards in new names give 33
-- REL record length 13, locked files in images, read-only images, DOS device names, names with shifted spaces, one-letter DNP directories, error codes
-- An overwrite keeps the case of the typed name, GEOS and Wheels sector jobs clear the error first
-- The software I2C no longer waits for ever for a slave that holds SCL, a device address outside 4 to 30 in the EEPROM is ignored, a build with only Hypra-Load works
+`plus` also has the fast serial bus of the C128 and DolphinDOS. Another World and Wings of Fury need a 1541 ROM image set with `XR`. The details are in `README` and in the files in `doc`.
+
+### Tests
+
+An emulator runs the release builds of `larsp`, `evo2` and `plus`, also with LCD and OLED, and plays the computer and the SD card. The tests cover the commands, disk images, multiple drives, fast loaders and demo loaders, resets of a C64 and C128, errors of the card and power loss. They run on GitHub for every pull request, and `make test` runs them on a PC. A test for a real C128 can be written to an SD card. See [tests/README.md](tests/README.md).
 
 ## Display
 
