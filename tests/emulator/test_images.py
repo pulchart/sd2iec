@@ -128,6 +128,21 @@ class Formats(TestCase):
         self.assertEqual(bytes(self.card.image(self.name, kind).sector(2, 3)), block)
         self.assertStatus(dev.command(8, "U1:2 0 200 0"), 66)
 
+    def test_boot_sector(self):
+        """Outside an image U1 and U2 use bootsect.128 of the current directory as track 1, sector 0."""
+        sectors = {"": b"R", "SUB/": b"S", "SUB/DEEP/": b"D"}
+        dev = self.start({name + "bootsect.128": data * 256 for name, data in sectors.items()})
+        dev.open(8, 2, "#")
+        for command, data in ("CD//", b"R"), ("CD:SUB", b"S"), ("CD:DEEP", b"D"), ("CD:_", b"S"):
+            self.assertStatus(dev.command(8, command), 0)
+            self.assertStatus(dev.command(8, "U1:2 0 1 0"), 0)
+            self.assertEqual(dev.read(8, 2, 256), data * 256)
+        self.assertStatus(dev.command(8, "B-P:2 0"), 0)
+        dev.write(8, 2, b"N" * 256)
+        self.assertStatus(dev.command(8, "U2:2 0 1 0"), 0)
+        self.assertEqual(self.card.read("SUB/bootsect.128"), b"N" * 256)
+        self.assertEqual(self.card.read("bootsect.128"), b"R" * 256)
+
     @each((D64, 0xa2), (D67, 0xa2), (D71, 0xa2), (D80, 0x18), (D81, 0x16), (D82, 0x18))
     def test_create(self, kind, position):
         """N creates a new {} on the card."""

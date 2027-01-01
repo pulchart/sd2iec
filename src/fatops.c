@@ -2226,6 +2226,7 @@ static void fat_readwrite_sector(buffer_t *buf, uint8_t part,
   else
     mode = FA_OPEN_ALWAYS   | FA_WRITE;
 
+  partition[part].fatfs->cdir = partition[part].current_dir.fat;
   /* since this is fatops, the imagehandle is currently unused       */
   /* (saves a noticable chunk of stack compared to a local variable) */
   res = f_open(partition[part].fatfs,
