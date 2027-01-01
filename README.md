@@ -37,7 +37,6 @@ This is what the current version can do. What changed in each version is in the 
 - Extension modes 0 to 5 select how C64 names and types are stored on the card, mode 5 keeps any PETSCII name, see [File names and extension modes](#file-names-and-extension-modes)
 - GEOS files are stored as CVT and copied to and from disk images, see [GEOS files and CVT](#geos-files-and-cvt)
 - Attributes, locking, hidden files, changing the file type and the conversion between extension modes, see [Commands](#commands)
-- M2I files are not supported. Convert them to P00 files and use `XE2`
 
 ### Fast loaders
 
