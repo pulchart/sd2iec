@@ -31,15 +31,18 @@ class Demo(LoaderTest):
             steps += [*self.step("p%d" % level), "r", "r"]
         return bits.decode(self.dev.bus(steps * count))
 
-    def clock_out(self, content, clock, line, low_is_1=True, start=0, hold=0, pause=50):
-        """Send bytes, a bit with each edge of clock. start: it is low before, hold: a line that stays low."""
+    def clock_steps(self, content, clock, line, low_is_1=True, start=0, hold=0, edge=30, pause=50):
+        """Steps to send bytes, a bit with each edge of clock. start: it is low before, hold: a line that stays low."""
         steps = []
         for byte in content:
             for i in range(8):
                 low = hold | (clock if (i % 2 == 0) != bool(start) else 0)
-                steps += self.step("p%d" % (low | (line if (byte >> i & 1) == low_is_1 else 0)))
+                steps += self.step("p%d" % (low | (line if (byte >> i & 1) == low_is_1 else 0)), us=edge)
             steps += self.step("p%d" % (hold | (clock if start else 0)), us=pause)
-        self.dev.bus(steps)
+        return steps
+
+    def clock_out(self, *args, **kwargs):
+        self.dev.bus(self.clock_steps(*args, **kwargs))
 
     def insert(self, *images):
         """Start with these disks in a swap list, the first is in the drive."""
@@ -217,6 +220,7 @@ class Bitfire(Demo):
     """Bitfire."""
 
     FILES = [data(size, size) for size in (3, 256, 1000, 16000)] + [data(10, i) for i in range(70)]
+    phase = 0                                               # us before the drive code
 
     def address(self, number):
         return 0x1080 + 0x101 * number
@@ -267,10 +271,15 @@ class Bitfire(Demo):
         address = 0x0600 if self.version == "1.3" else 0x0700
         self.upload(crc, address)
         self.dev.bus(["l%d" % CLOCK, "l%d" % DATA, *self.step("p%d" % ATN), *self.step("p0")])
-        for i, byte in enumerate(data(300)):
+        # times of real demos. A byte of 0.6 takes 181.9 us, so the timer interrupt, each 10 ms,
+        # comes 4 us earlier in a byte than the last time
+        edge, pause = (27, 31) if self.version >= "0.7" else (20, 21.9 if self.version == "0.6" else 5)
+        steps = ["t%d" % self.phase]
+        for i, byte in enumerate(data(2560)):
             if i and self.version < "0.6":
-                self.dev.bus(self.step("p%d" % ATN) + self.step("p0"))
-            self.clock_out((byte,), DATA, CLOCK, low_is_1=False)
+                steps += self.step("p%d" % ATN, us=27)     # up with the first bit
+            steps += self.clock_steps((byte,), DATA, CLOCK, low_is_1=False, edge=edge, pause=pause)
+        self.dev.bus(steps)
         if self.version >= "0.7":
             self.dev.bus(["p%d" % ATN])
         self.dev.run(5)
@@ -317,6 +326,14 @@ class Bitfire(Demo):
             self.dev.bus(["l%d" % CLOCK])
             for _ in range(1 if self.version == "0.1" else 2):
                 self.dev.bus(self.step("p%d" % ATN) + self.step("p0"))
+
+    def test_bitfire_start(self):
+        """Bitfire 0.6 starts wherever the timer interrupt comes in a byte of its drive code."""
+        self.version = "0.6"
+        for self.phase in range(0, 180, 23):
+            self.insert(self.disk(0xf1), self.disk(0xf2))
+            self.install()
+            self.load(0)
 
     @each(*BITFIRE)
     def test_bitfire(self, version):
