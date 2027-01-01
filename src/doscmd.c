@@ -2230,6 +2230,22 @@ static uint8_t detect_loader(void) {
   return loader;
 }
 
+/* Change the device address (M-W and U0) */
+static void change_address(uint8_t address) {
+#ifdef CONFIG_MULTIDRIVE
+  if (md_active) {
+    /* only the addressed device, until the next restart */
+    if (md_set_address(address)) {
+      set_error(ERROR_SYNTAX_UNKNOWN);
+      return;
+    }
+  } else
+#endif
+    device_address = address;
+
+  display_address(address);
+}
+
 static void handle_memwrite(void) {
   uint16_t address;
   uint8_t  i, length;
@@ -2242,18 +2258,7 @@ static void handle_memwrite(void) {
 
   if (address == 119) {
     /* Change device address, 1541 style */
-#ifdef CONFIG_MULTIDRIVE
-    if (md_active) {
-      /* only the addressed device, until the next restart */
-      if (md_set_address(command_buffer[6] & 0x1f))
-        set_error(ERROR_SYNTAX_UNKNOWN);
-      else
-        display_address(command_buffer[6] & 0x1f);
-      return;
-    }
-#endif
-    device_address = command_buffer[6] & 0x1f;
-    display_address(device_address);
+    change_address(command_buffer[6] & 0x1f);
     return;
   }
 
@@ -3181,18 +3186,7 @@ static void parse_user(void) {
     if ((command_buffer[2] & 0x1f) == 0x1e &&
         command_buffer[3] >= 4 &&
         command_buffer[3] <= 30) {
-#ifdef CONFIG_MULTIDRIVE
-      if (md_active) {
-        /* only the addressed device, until the next restart */
-        if (md_set_address(command_buffer[3]))
-          set_error(ERROR_SYNTAX_UNKNOWN);
-        else
-          display_address(command_buffer[3]);
-        break;
-      }
-#endif
-      device_address = command_buffer[3];
-      display_address(device_address);
+      change_address(command_buffer[3]);
       break;
 #ifdef CONFIG_FAST_SERIAL
     } else if ((command_buffer[2] & 0x1f) == 0x1f) {
