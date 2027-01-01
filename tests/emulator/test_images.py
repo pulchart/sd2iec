@@ -271,6 +271,18 @@ class Create(TestCase):
         self.assertEqual(self.card.names(), ["FILLER"])
         self.card.check()
 
+    def test_card_full_big_clusters(self):
+        """The room for the image is checked with clusters of 64 KB too, a full card gives 72."""
+        self.start({})
+        self.power_off()
+        self.card._run("mkfs.fat", "-F12", "-s128", "-n", "CARD", self.card.path)
+        self.card.fill(leave=4)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "N:NEW.D81,ID"), 72)
+        self.assertEqual(self.card.names(), ["FILLER"])
+        self.assertStatus(dev.command(8, "N:NEW.D64,ID"), 0)
+        self.card.image("NEW.D64").check()
+
     @needs("XE5")
     @each(0, 1, 2, 3, 4, 5)
     def test_mode(self, mode):

@@ -2995,7 +2995,7 @@ static uint8_t check_free(uint8_t part, uint32_t need) {
   FRESULT res;
   DWORD have;
 
-  need = need / (512 * partition[part].fatfs->csize) + 1;
+  need = need / (512UL * partition[part].fatfs->csize) + 1;
 
   res = l_getfree(partition[part].fatfs, &have, need);
   if (res != FR_OK) {
