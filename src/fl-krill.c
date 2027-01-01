@@ -268,7 +268,7 @@ uint8_t krill_send_byte_atn(uint8_t b) {
 static uint8_t krill_send_byte_burst(uint8_t b) {
   uint8_t atn = IEC_ATN;
 
-  fs_send_byte(b);
+  fs_send_byte(b, 0); /* the host keeps ATN low for every second byte */
   /* toggle clock in case loader was built with ASYNCHRONOUS_BURST_HANDSHAKE */
   set_clock(!IEC_CLOCK);
 

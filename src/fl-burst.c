@@ -54,7 +54,7 @@ static void burst_send_byte(uint8_t b) {
       return;
   }
 
-  fs_send_byte(b);
+  fs_send_byte(b, IEC_OBIT_DATA);
   clk_state = !clk_state;
 }
 

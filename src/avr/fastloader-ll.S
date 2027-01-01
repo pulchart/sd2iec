@@ -2677,10 +2677,11 @@ fs_read_byte:
 
         ;;
         ;; send a byte using the fast serial protocol
-        ;; called with byte in r24, no return value
+        ;; called with byte in r24 and in r22 the output bits that are set while
+        ;; ATN is low, no return value
         ;;
 
-        ;; void fs_send_byte(uint8_t byte)
+        ;; void fs_send_byte(uint8_t byte, uint8_t atn_low)
         .global fs_send_byte
 fs_send_byte:
         com     r24
@@ -2694,9 +2695,9 @@ fs_send_byte:
 1:
         bst     r24, 7                                  ; 1
         bld     r20, IEC_OPIN_DATA                      ; 1
-        ;; force DATA low if ATN is set
+        ;; usually DATA is low if ATN is set
         sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN    ; 2/1
-        sbr     r20, IEC_OBIT_DATA                      ; 1
+        or      r20, r22                                ; 1
         out     _SFR_IO_ADDR(IEC_OUTPUT), r20           ; 1
         sbi     _SFR_IO_ADDR(SRQ_OUTPUT), IEC_OPIN_SRQ  ; 2
         delay_us 2, -3
@@ -2708,11 +2709,13 @@ fs_send_byte:
 
         ;; clear SRQ INT flag before potentially enabling interrupts
         sbi     _SFR_IO_ADDR(EIFR), IEC_SRQ_INT         ; 2
-        out     _SFR_IO_ADDR(SREG), r21                 ; 1
 
-        ;; exit with DATA high unless ATN is set
-        sbic    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
-        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_DATA
+        ;; exit with DATA high, or as above if ATN is set
+        cbr     r20, IEC_OBIT_DATA                      ; 1
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN    ; 2/1
+        or      r20, r22                                ; 1
+        out     _SFR_IO_ADDR(IEC_OUTPUT), r20           ; 1
+        out     _SFR_IO_ADDR(SREG), r21                 ; 1
 
         ret
 
