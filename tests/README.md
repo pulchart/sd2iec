@@ -33,7 +33,7 @@ Other ways to run them:
 |---|---|
 | `make test TESTCONFIGS=larsp-oled` | tests only one board |
 | `make test TESTS="-k load_star"` | runs only the tests with `load_star` in the name |
-| `make test TESTS="--suite modes"` | runs only one suite: `commands`, `images`, `multidrive`, `modes`, `loaders`, `robust`, `card-read` or `card-write` |
+| `make test TESTS="--suite modes"` | runs only one suite: `commands`, `images`, `multidrive`, `modes`, `loaders`, `demos`, `robust`, `card-read` or `card-write` |
 | `make test TESTS="-v"` | shows each test when it is done |
 | `make test TESTS="--coverage"` | shows how much of the firmware the tests ran |
 | `make test-dist` | tests the firmware in `dist` and builds nothing |
