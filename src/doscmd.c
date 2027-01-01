@@ -846,6 +846,18 @@ static uint8_t parse_bool(void) {
   }
 }
 
+/* Split the command at the first =, returns what follows it. Without */
+/* one it sets the error and returns NULL.                        */
+static uint8_t *split_command(void) {
+  uint8_t *str = ustrchr(command_buffer, '=');
+
+  if (str == NULL)
+    set_error(ERROR_SYNTAX_UNKNOWN);
+  else
+    *str++ = 0;
+  return str;
+}
+
 /* ------------------------------------------------------------------------- */
 /*  Command handlers                                                         */
 /* ------------------------------------------------------------------------- */
@@ -1137,12 +1149,9 @@ static void parse_copy(void) {
 #endif
 
   /* Find the = */
-  srcname = ustrchr(command_buffer,'=');
-  if (srcname == NULL) {
-    set_error(ERROR_SYNTAX_UNKNOWN);
+  srcname = split_command();
+  if (srcname == NULL)
     return;
-  }
-  *srcname++ = 0;
 
 #ifdef CONFIG_CVT
   /* The streams of two CVTs can't be joined */
@@ -2545,12 +2554,9 @@ static void parse_rename(void) {
   clean_cmdbuffer();
 
   /* Find the boundary between the names */
-  oldname = ustrchr(command_buffer,'=');
-  if (oldname == NULL) {
-    set_error(ERROR_SYNTAX_UNKNOWN);
+  oldname = split_command();
+  if (oldname == NULL)
     return;
-  }
-  *oldname++ = 0;
 
   /* Parse both names */
   if (parse_path(command_buffer+1, &newpath, &newname, 0))
