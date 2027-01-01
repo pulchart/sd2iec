@@ -339,6 +339,11 @@ class Commands(TestCase):
         dev.open(8, 0, "MISSING")
         dev.run(300)
         self.assertIn("62,FILE NOT FO", dev.lcd()[2])
+        dev.status(8)
+        self.assertIn("READY:08", dev.lcd()[2])
         dev.close(8, 0)
         dev.command(8, "XT1HELLO")
         self.assertIn("HELLO", dev.lcd()[1])
+        dev.write(8, 15, b"XTC\x01")                        # clear
+        dev.run(50)
+        self.assertEqual(dev.lcd()[2].strip(), "")
