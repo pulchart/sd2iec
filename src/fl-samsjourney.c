@@ -78,9 +78,9 @@ static int16_t getbyte(void) {
   iec_bus_t bus;
 
   for (uint8_t i = 0; i < 8; i++) {
-    /* release bus */
+    /* release bus, but not the answer to ATN */
     set_clock(1);
-    set_data(1);
+    set_data(IEC_ATN);
     delay_us(2);
 
     /* wait for bit */
@@ -278,6 +278,11 @@ static uint8_t write_file_by_name(uint8_t name) {
 
     /* receive the actual data */
     while (length-- > 0) {
+      res = getbyte();
+      if (res < 0)
+        goto fail;
+
+      /* only now, the file must not end with an empty sector */
       if (buf != NULL && buf->mustflush) {
         if (buf->refill(buf)) {
           /* write failed and buffer was freed, can't signal this   */
@@ -285,10 +290,6 @@ static uint8_t write_file_by_name(uint8_t name) {
           buf = NULL;
         }
       }
-
-      res = getbyte();
-      if (res < 0)
-        goto fail;
 
       if (buf == NULL)
         continue;
@@ -305,6 +306,9 @@ static uint8_t write_file_by_name(uint8_t name) {
   }
 
  fail:
+  /* writing the rest takes longer than the computer waits for the answer to ATN */
+  if (retval)
+    loader_release_bus();
   if (buf != NULL)
     cleanup_and_free_buffer(buf);
   return retval;
@@ -390,9 +394,7 @@ bool load_samsjourney(UNUSED_PARAMETER) {
   }
 
  abort:
-  /* release bus lines and return */
-  set_data(1);
-  set_clock(1);
+  loader_release_bus();
 
   return true;
 }
