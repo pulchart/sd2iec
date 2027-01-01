@@ -110,6 +110,7 @@ class Device:
             [EMULATOR, FIRMWARE % board, card.path, eeprom] +
             ([COVERAGE] if COVERAGE and board == BOARD else []),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
+        self.transfers = 0
         self.run(6000)
 
     def close_power(self):
@@ -213,6 +214,13 @@ class Device:
 
     def fast_end(self):
         self._do("fast end")
+
+    def bus(self, steps):
+        """Do the steps of the command bus in emu.c, return the lines that were read."""
+        self.transfers += 1
+        if self.transfers > 3000:                           # a test may wait for the end of a file
+            raise BusError("the transfer does not end")
+        return self._do("bus " + " ".join(steps))
 
     def load(self, dev, name):
         """Return the data of a file, None if there is none."""

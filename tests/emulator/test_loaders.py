@@ -4,23 +4,11 @@ import random
 
 from boards import needs
 from images import D64, D71, D81, DNP
+from loader import drive_code
 from sd2iec import TestCase, each
 
 SECTOR = random.Random(3).randbytes(256)
 OTHER = random.Random(4).randbytes(256)
-
-
-def crc16(data, crc=0xffff):
-    for byte in data:
-        crc ^= byte
-        for _ in range(8):
-            crc = crc >> 1 ^ (0xa001 if crc & 1 else 0)
-    return crc
-
-
-def drive_code(crc):
-    """Return two bytes with the CRC of the real drive code, sd2iec knows a loader by it."""
-    return next(code for code in (n.to_bytes(2, "little") for n in range(65536)) if crc16(code) == crc)
 
 
 class Loader(TestCase):

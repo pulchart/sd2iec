@@ -38,7 +38,7 @@ Other ways to run them:
 | `make test TESTS="--coverage"` | shows how much of the firmware the tests ran |
 | `make test-dist` | tests the firmware in `dist` and builds nothing |
 
-The tests read and write sectors with the fast loaders of GEOS and Wheels, following the description of their protocol in `doc`. The programs themselves and their boot loaders are not tested. JiffyDOS, the other fast loaders, the clock chip and the parallel cable are not emulated. Boards that are not wired like larsp or evo2 can only be tested on real hardware.
+The tests load and save with most of the fast loaders that have a description in `doc`, such as GEOS, Wheels, Epyx FastLoad, Final Cartridge III and the loaders of demos. The emulator plays the program on the C64 by that description. Where the firmware differs from it, the test follows the firmware and says so. The programs themselves are not run. JiffyDOS, the clock chip, the parallel cable and the fast serial bus of the C128 with a fast loader are not emulated. Boards that are not wired like larsp or evo2 can only be tested on real hardware.
 
 ## Test on a C128
 
@@ -108,7 +108,11 @@ Delete the directory `SD2TEST` from the card.
 | `emulator/test_images.py` | every disk image format, GEOS files and M2I (only with `CONFIG_M2I`) |
 | `emulator/test_multidrive.py` | several devices and drives, `DRIVES.CFG`, dual drives and containers |
 | `emulator/test_loaders.py` | reading and writing sectors with the fast loaders of GEOS and Wheels |
-| `emulator/test_robust.py` | full card, write errors, power cuts and damaged commands |
+| `emulator/test_loaders_timed.py` | fast loaders that send the bits at fixed times: ULoad, ELoad, GMA, TCS, Hypra-Load, Epyx FastLoad, Final Cartridge III, EXOS, Action Replay 6, Ultraboot and Wings of Fury |
+| `emulator/test_loaders_clocked.py` | fast loaders that send the bits with the edges of a line: G.I. Joe, DreamLoad, Nippon, Sam's Journey and Another World |
+| `emulator/test_loaders_demos.py` | fast loaders of demos with their own disk layout: Bitfire, BoozeLoader, Sparkle and Spindle |
+| `emulator/test_loaders_krill.py` | the loader of Krill with its save code, and the code that keeps the device off the bus while another drive loads |
+| `emulator/test_robust.py` | full card, errors and changes of the card, power cuts and damaged commands |
 | `emulator/test_c128.py` | the programs for the C128, followed in the emulator |
 | `c128/test.bas`, `c128/drives.bas` | the programs for the C128 |
 | `c128/card.py` | writes the card for the C128 |

@@ -39,6 +39,11 @@
      fast send <n> <hex>  a block with the timing n of fast_timings
      fast receive <n> <len>
      fast end             release the lines
+     bus <steps>          the lines one step at a time, for the other loaders.
+                          A line is 1 ATN, 2 DATA, 4 CLOCK, or a sum of them:
+                          p<lines> pull these and release the others, l<lines>
+                          h<lines> wait until all are low or high, m start to
+                          count the time, t<us> wait until then, r read the lines
      quit
 */
 
@@ -1273,6 +1278,49 @@ static int fast_receive(const struct fast_bits *t, uint8_t *data, int len) {
   return len;
 }
 
+/* The steps of the command bus, see above. Returns the number of lines read */
+static int host_bus(char *steps, uint8_t *data) {
+  uint64_t start = cycles;
+  int      len   = 0;
+
+  for (char *step = strtok(steps, " \n"); step; step = strtok(NULL, " \n")) {
+    double value = strtod(step + 1, NULL);
+    int    lines = value;
+
+    switch (*step) {
+    case 'p':
+      release(LINES & ~lines);
+      pull(lines);
+      break;
+    case 'l':
+    case 'h':
+      if (!wait_line(lines, *step == 'h', 5000000)) {
+        static char text[40];
+
+        snprintf(text, sizeof(text), "%s%s%snot %s", lines & ATN ? "ATN " : "",
+                 lines & DATA ? "DATA " : "", lines & CLK ? "CLOCK " : "", *step == 'h' ? "high" : "low");
+        fail(text);
+        return 0;
+      }
+      break;
+    case 'm':
+      start = cycles;
+      break;
+    case 't':
+      host_wakeup = start + (uint64_t)(value * US(1));
+      if (host_wakeup > cycles)
+        swapcontext(&host_context, &cpu_context);
+      break;
+    case 'r':
+      data[len++] = iec_lines();
+      break;
+    default:
+      die("unknown step %s", step);
+    }
+  }
+  return len;
+}
+
 static void answer(const uint8_t *data, int len) {
   if (bus_error) {
     printf("ERR %s\n", bus_error);
@@ -1338,6 +1386,8 @@ static void host_main(void) {
     } else if (!strncmp(line, "fast end", 8)) {
       release(LINES);
       sleep_us(20000);
+    } else if (!strncmp(line, "bus ", 4)) {
+      len = host_bus(line + 4, data);
     } else if (sscanf(line, "listen %u %u %s", &a, &b, hex) >= 2) {
       host_listen(a, b, data, parse_hex(hex, data));
     } else if (sscanf(line, "talk %u %u %u", &a, &b, &c) == 3) {
