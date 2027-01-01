@@ -43,12 +43,12 @@ This is what the current version can do. What changed in each version is in the 
 
 All release builds have the same fast loaders:
 
-- General: JiffyDOS, Turbodisk, Hypra-Load, Epyx FastLoad, Final Cartridge III, EXOS, Action Replay 6, DreamLoad, ELoad, ULoad Model 3 and 4, N0SDOS, Nippon and Ultraboot
+- General: JiffyDOS, Turbodisk, Hypra-Load, Epyx FastLoad, Final Cartridge III, EXOS, Action Replay 6, DreamLoad, ELoad, ULoad Model 3 and 4, N0SDOS and Ultraboot
 - GEOS and Wheels, also the TURBOBOOT of Wheels 64
-- Games: Another World, Wings of Fury, G.I. Joe, Maniac Mansion and Zak McKracken, Sam's Journey, Elite (GMA and TCS)
+- Games: Nippon, Another World, Wings of Fury, G.I. Joe, Maniac Mansion and Zak McKracken, Sam's Journey, Elite (GMA and TCS)
 - Demos: Krill's loader, Bitfire, BoozeLoader, Sparkle and Spindle
 
-`plus` also has the fast serial bus of the C128 and DolphinDOS. Another World and Wings of Fury need a 1541 ROM image set with `XR`. The details are in `README` and in the files in `doc`.
+`plus` also has the fast serial bus of the C128 and DolphinDOS. Wings of Fury needs a 1541 ROM image set with `XR`. Details of most loaders are in `README` and in the files in `doc`.
 
 ### Tests
 
