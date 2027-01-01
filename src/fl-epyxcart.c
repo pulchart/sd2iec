@@ -134,8 +134,7 @@ bool load_epyxcart(UNUSED_PARAMETER) {
     }
   }
 
-  set_clock(1);
-  set_data(1);
+  loader_release_bus();
   cleanup_and_free_buffer(buf);
 
   return true;

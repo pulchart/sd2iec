@@ -714,8 +714,7 @@ bool load_wheels_s1(const uint8_t version) {
 
  wheels_exit:
   while (!IEC_CLOCK) ;
-  set_data(1);
-  set_clock(1);
+  loader_release_bus();
   if (buf) {
     cleanup_and_free_buffer(buf);
   }

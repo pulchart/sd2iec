@@ -71,15 +71,10 @@ bool load_hypraload(UNUSED_PARAMETER) {
     }
   }
 
-  set_clock(1);
-  set_data(1);
-  set_atn_irq(1);
+  loader_release_bus();
 
   if (buf)
     cleanup_and_free_buffer(buf);
-
-  /* loader no longer active past this point */
-  detected_loader = FL_NONE;
 
   return true;
 }

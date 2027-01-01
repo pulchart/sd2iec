@@ -254,9 +254,7 @@ bool load_ultraboot(UNUSED_PARAMETER) {
   }
 
 exit:
-  set_clock(1);
-  set_data(1);
-  set_atn_irq(1);
+  loader_release_bus();
 
   return true;
 }

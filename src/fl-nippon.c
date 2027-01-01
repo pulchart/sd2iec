@@ -175,6 +175,7 @@ bool load_nippon(UNUSED_PARAMETER) {
 
   /* exit */
 
+  loader_release_bus();
   free_buffer(buf);
   uart_puts_P(PSTR("NEXT")); uart_putcrlf();
 
