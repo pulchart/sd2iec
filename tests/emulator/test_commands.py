@@ -37,6 +37,16 @@ class Commands(TestCase):
         self.assertStatus(dev.save(8, "@:ONE", SHORT), 0)
         self.assertEqual(self.card.read("ONE"), SHORT)
 
+    @needs("FAST_SERIAL")
+    def test_fast_serial(self):
+        """A C128 loads and saves, it gets the bytes over the fast serial bus."""
+        dev = self.start({"ONE": DATA})
+        dev.c128()
+        self.assertEqual(dev.load(8, "ONE"), DATA)
+        self.assertStatus(dev.save(8, "TWO", DATA), 0)
+        self.assertEqual(dev.load(8, "TWO"), DATA)
+        self.assertIn(b'"ONE"', dev.load(8, "$"))
+
     def test_append(self):
         """Append to a file with ,A."""
         dev = self.start({"ONE": SHORT})

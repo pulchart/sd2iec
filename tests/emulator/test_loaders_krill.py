@@ -12,6 +12,8 @@ from loader import ATN, CLOCK, DATA, Bits, around, drive_code
 from sd2iec import BusError, each
 from test_loaders_demos import NEXT, Demo, data
 
+SRQ = 8
+
 VERSIONS = {
     # version: CRC, address of the start, CRC of the drive code and where it has the length of a name and the track
     "58 (early)": (0xf7aa, 0x05da, None),
@@ -29,6 +31,8 @@ VERSIONS = {
 @needs("LOADER_KRILL")
 class Krill(Demo):
     """Krill's loader."""
+
+    c128 = False    # the program runs on a C128 and gets the bytes with the fast serial mode
 
     BITS58 = Bits(Demo.BITS.windows, (7, 6, 3, 2), (5, 4, 1, 0), inverted=True)
     RESEND = Bits(around((14, 22, 30, 38), 1), (0, 2, 4, 6), (1, 3, 5, 7), inverted=False)
@@ -87,6 +91,8 @@ class Krill(Demo):
             self.dev.bus(["p%d" % ATN])
 
     def receive_bytes(self, count):
+        if self.c128:
+            return self.receive_fast(count)
         if self.version == "58 (early)":
             return self.clock_in(count, self.BITS58)
         if "resend" not in self.version:
@@ -98,12 +104,26 @@ class Krill(Demo):
             steps += ["p0", "m", *self.RESEND.receive(), "p%d" % ATN, "m", "t25"]
         return self.RESEND.decode(self.dev.bus(steps))
 
+    def receive_fast(self, count):
+        """SRQ is the clock of the bits, the highest first. An edge of ATN confirms a byte, the first is low."""
+        steps = []
+        for _ in range(count):
+            low = self.received % 2 == 0
+            steps += ["l%d" % SRQ, "h%d" % SRQ, "r"] * 8
+            steps += ["%s%d" % ("h" if low else "l", CLOCK), "m", "t20", "p%d" % (ATN if low else 0)]
+            self.received += 1
+        bits = "".join("1" if lines & DATA else "0" for lines in self.dev.bus(steps))
+        return bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+
     def file(self):
         """Receive a file, None if there is none."""
         result, index = b"", 0
         while True:
             self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
             self.dev.run(self.pause)
+            if self.c128:
+                self.received = 0
+                self.dev.bus(["p0"])
             first = self.receive_bytes(1)[0]
             if first in (0xff, 0xfe if self.old else 0):
                 self.dev.bus(self.step("p0") + self.step("p%d" % self.idle))
@@ -157,6 +177,36 @@ class Krill(Demo):
         self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
         self.receive_bytes(100)
         self.given_up()
+
+    @needs("FAST_SERIAL")
+    @each("184", "186", "192")
+    def test_krill_c128(self, version):
+        """Load files with Krill's loader {} on a C128, also if it takes a block late."""
+        self.version, self.number, self.c128 = version, int(version), True
+        self.dev = self.start(self.FILES)
+        self.dev.c128()
+        self.install()
+        for name in self.FILES:
+            self.check(name)
+        self.pause = 3000
+        self.check("LONG")
+
+    @needs("FAST_SERIAL")
+    @each("184", "186", "192")
+    def test_krill_c128_reset(self, version):
+        """A reset of a C128 ends Krill's loader {} in the fast serial mode."""
+        self.version, self.number, self.c128 = version, int(version), True
+        self.dev = self.start(self.FILES)
+        self.dev.c128()
+        for count in 0, 1, 2, 3, 100, 101, 254, 255, 256:
+            self.install()
+            self.ask("LONG"[:self.length])
+            self.dev.bus(["h%d" % self.busy, *self.step("p%d" % ATN)])
+            self.received = 0
+            if count:
+                self.dev.bus(["p0"])
+                self.receive_bytes(count)
+            self.reset(True, True, count)
 
     @each("58", "146", "146 (resend)", "159", "164", "184", "186", "192")
     def test_krill_pause(self, version):
