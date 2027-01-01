@@ -2927,17 +2927,8 @@ static void parse_timeread(void) {
     break;
 
   case 'B': /* BCD format */
-    buffers[ERRORBUFFER_IDX].lastused = 8;
-    *ptr++ = time.tm_wday;
-    *ptr++ = int2bcd(time.tm_year % 100);
-    *ptr++ = int2bcd(time.tm_mon+1);
-    *ptr++ = int2bcd(time.tm_mday);
-    *ptr++ = int2bcd(hour);
-    *ptr++ = int2bcd(time.tm_min);
-    *ptr++ = int2bcd(time.tm_sec);
-    *ptr++ = (time.tm_hour >= 12);
-    *ptr   = 13;
-    break;
+    time.tm_year %= 100;
+    /* fall through */
 
   case 'D': /* Decimal format */
     buffers[ERRORBUFFER_IDX].lastused = 8;
@@ -2948,8 +2939,11 @@ static void parse_timeread(void) {
     *ptr++ = hour;
     *ptr++ = time.tm_min;
     *ptr++ = time.tm_sec;
-    *ptr++ = (time.tm_hour >= 12);
-    *ptr   = 13;
+    *ptr   = (time.tm_hour >= 12);
+    error_buffer[8] = 13;
+    if (command_buffer[3] == 'B')
+      while (--ptr != error_buffer)
+        *ptr = int2bcd(*ptr);
     break;
 
   case 'I': /* ISO 8601 format plus DOW */
@@ -3033,29 +3027,14 @@ static void parse_timewrite(void) {
     break;
 
   case 'B': /* BCD format */
-    if (command_length < 12) {
-      set_error(ERROR_SYNTAX_UNABLE);
-      return;
-    }
-    time.tm_wday = command_buffer[4];
-    time.tm_year = bcd2int(command_buffer[5]);
-    time.tm_mon  = bcd2int(command_buffer[6]);
-    time.tm_mday = bcd2int(command_buffer[7]);
-    time.tm_hour = bcd2int(command_buffer[8]);
-    /* Hour range is 1-12, change 12:xx to 0:xx for easier conversion */
-    if (time.tm_hour == 12)
-      time.tm_hour = 0;
-    time.tm_min  = bcd2int(command_buffer[9]);
-    time.tm_sec  = bcd2int(command_buffer[10]);
-    if (command_buffer[11])
-      time.tm_hour += 12;
-    break;
-
   case 'D': /* Decimal format */
     if (command_length < 12) {
       set_error(ERROR_SYNTAX_UNABLE);
       return;
     }
+    if (command_buffer[3] == 'B')
+      for (i = 5; i < 11; i++)
+        command_buffer[i] = bcd2int(command_buffer[i]);
     time.tm_wday = command_buffer[4];
     time.tm_year = command_buffer[5];
     time.tm_mon  = command_buffer[6];
