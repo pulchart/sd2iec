@@ -65,39 +65,36 @@
 /* Read the current time from the RTC */
 /* Will auto-adjust the stored year if required */
 void pcf8583_read(struct tm *time) {
-  union {
-    uint8_t  bytes[5];
-    uint16_t words[2];
-  } tmp;
+  uint8_t  tmp[5];
+  uint16_t year[2];                     /* and its complement */
 
   /* Set to default value in case we abort */
   memcpy_P(time, &rtc_default_date, sizeof(struct tm));
   if (rtc_state != RTC_OK)
     return;
 
-  if (i2c_read_registers(PCF8583_ADDR, REG_SECONDS, 5, &tmp))
+  if (i2c_read_registers(PCF8583_ADDR, REG_SECONDS, 5, tmp) ||
+      i2c_read_registers(PCF8583_ADDR, REG_YEAR1, 4, year))
     return;
 
-  time->tm_sec  = bcd2int(tmp.bytes[0]);
-  time->tm_min  = bcd2int(tmp.bytes[1]);
-  time->tm_hour = bcd2int(tmp.bytes[2]);
-  time->tm_mday = bcd2int(tmp.bytes[3] & 0b00111111);
-  time->tm_mon  = bcd2int(tmp.bytes[4] & 0b00011111)-1;
-  time->tm_wday = bcd2int(tmp.bytes[4] >> 5);
+  time->tm_sec  = bcd2int(tmp[0]);
+  time->tm_min  = bcd2int(tmp[1]);
+  time->tm_hour = bcd2int(tmp[2]);
+  time->tm_mday = bcd2int(tmp[3] & 0b00111111);
+  time->tm_mon  = bcd2int(tmp[4] & 0b00011111)-1;
+  time->tm_wday = bcd2int(tmp[4] >> 5);
 
   /* Check for year rollover */
-  tmp.bytes[4] = tmp.bytes[3] >> 6;
-  i2c_read_registers(PCF8583_ADDR, REG_YEAR1, 4, &tmp);
-  if ((tmp.words[0] & 3) != tmp.bytes[4]) {
+  if ((year[0] & 3) != tmp[3] >> 6) {
     /* Year rolled over, increment until the lower two bits match */
-    while ((tmp.words[0] & 3) != tmp.bytes[4]) tmp.words[0]++;
-    tmp.words[1] = tmp.words[0] ^ 0xffffU;
+    while ((year[0] & 3) != tmp[3] >> 6) year[0]++;
+    year[1] = year[0] ^ 0xffffU;
 
     /* Store new year to RTC ram */
-    i2c_write_registers(PCF8583_ADDR, REG_YEAR1, 4, &tmp);
+    i2c_write_registers(PCF8583_ADDR, REG_YEAR1, 4, year);
   }
 
-  time->tm_year = tmp.words[0]-1900;
+  time->tm_year = year[0]-1900;
 }
 void read_rtc(struct tm *time) __attribute__ ((weak, alias("pcf8583_read")));
 

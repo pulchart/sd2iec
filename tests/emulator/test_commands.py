@@ -369,6 +369,17 @@ class Commands(TestCase):
         self.assertEqual(dev.command(8, "T-RI"), "2027-01-01T00:00:02 FRI")
         self.assertEqual(dev.clock()[16:20].hex(), "eb0714f8")
 
+    @needs("RTC_PCF8583")
+    def test_clock_error(self):
+        """The PCF8583 keeps its year when reading it fails once."""
+        dev = self.start({}, clock=bytes(32))
+        self.assertStatus(dev.command(8, "T-WI2026-12-31T23:59:58 THU"), 0)
+        clock = dev.clock()
+        dev.fail_clock(3)                                   # the first read is the time, the second one the year
+        self.assertEqual(dev.command(8, "T-RI"), "1982-08-31T00:00:00 TUE")     # the default
+        self.assertEqual(dev.clock(), clock)
+        self.assertEqual(dev.command(8, "T-RI"), "2026-12-31T23:59:58 THU")
+
     @needs("LCD_DISPLAY")
     def test_display(self):
         """The display shows the directory, an error and own text."""

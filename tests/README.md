@@ -149,7 +149,7 @@ A new disk image format is a class in `emulator/images.py` with its tracks and i
 
 ### The emulator
 
-`emulator/emu.c` executes the instructions of an ATmega1284P at 8 MHz. It has an SD card, the EEPROM, an LCD and the two buttons, all wired like on the larsp board. With `-plus` it is the plus board at 16 MHz, without a display and with the fast serial bus. The computer on the other side of the bus uses the standard serial protocol, after `c128()` also the fast one.
+`emulator/emu.c` executes the instructions of an ATmega1284P at 8 MHz. It has an SD card, the EEPROM, an LCD, the two buttons and on `larsp` a PCF8583 clock whose time stands still, all wired like on the larsp board. With `-plus` it is the plus board at 16 MHz, without a display and with the fast serial bus. The computer on the other side of the bus uses the standard serial protocol, after `c128()` also the fast one.
 
 The time in the emulator only runs while a command is executed. The result of a test therefore does not depend on the speed of the PC.
 
