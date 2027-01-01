@@ -28,7 +28,9 @@ SUITES = {
     "modes": ("Extension modes", ["test_modes.py"]),
     "loaders": ("Fast loaders", ["test_loaders.py", "test_loaders_timed.py", "test_loaders_clocked.py",
                                  "test_loaders_demos.py", "test_loaders_krill.py"]),
-    "robust": ("Error handling and power loss", ["test_robust.py"]),
+    "robust": ("Power loss and full card", ["test_robust.py"]),
+    "card-read": ("Card read errors and changes", ["test_card_read.py"]),
+    "card-write": ("Card write errors", ["test_card_write.py"]),
 }
 WORST = [MARKS[r] for r in ("failed", "known bug", "passed", "skipped")]
 

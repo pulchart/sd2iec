@@ -3,6 +3,7 @@
 import contextlib
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import time
@@ -329,6 +330,22 @@ class TestCase(unittest.TestCase):
         if self.device:
             self.device.close_power()
             self.device = None
+
+    def two_partitions(self, content):
+        """Put a card with two partitions into the device, each has a file with its number."""
+        image, table = bytearray(2048 * 512), 446
+        for number in 1, 2:
+            card = Card(os.path.join(self.directory, "part"), {"PART%d" % number: content}, 32, 16)
+            with open(card.path, "rb") as f:
+                partition = f.read()
+            image[table:table + 16] = struct.pack("<4xB3xII", 6, len(image) // 512, len(partition) // 512)
+            table += 16
+            image += partition
+        image[510:512] = b"\x55\xaa"
+        self.start({})
+        self.power_off()
+        with open(self.card.path, "wb") as f:
+            f.write(image)
 
     def start(self, files=None, board=BOARD, **options):
         """Power on, with a new card if files are given: {name: content}.
