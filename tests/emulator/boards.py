@@ -13,6 +13,7 @@ FIRMWARE = os.environ.get("EMU_FIRMWARE", "obj-m1284p-%s/sd2iec.bin")
 REASONS = {
     "LCD_DISPLAY": "no display",
     "LCD_WS0010": "no OLED",
+    "FAST_SERIAL": "no fast serial bus",
     "CVT": "built without CVT",
     "XE5": "built without XE5",
     "XEB": "built without XEB",

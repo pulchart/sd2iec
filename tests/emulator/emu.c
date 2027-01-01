@@ -10,13 +10,14 @@
    GNU General Public License for more details.
 
 
-   emu.c: Emulator of a larsp board for the firmware tests
+   emu.c: Emulator of a larsp or plus board for the firmware tests
 
    Runs the sd2iec.bin of a larsp build (ATmega1284P at 8 MHz) with an SDHC
    card on SPI, the EEPROM, an HD44780 LCD, the two buttons and a computer
-   on the IEC bus. The time stands still between two commands.
+   on the IEC bus. The time stands still between two commands. With -plus it is
+   a plus build at 16 MHz, without a display and with the fast serial bus.
 
-   Usage: emu firmware.bin card.img eeprom.bin [coverage.bin]
+   Usage: emu [-plus] firmware.bin card.img eeprom.bin [coverage.bin]
 
    coverage.bin has a byte for each word of the flash, it is set to 1 when
    the instruction there is executed.
@@ -43,8 +44,9 @@
      fast send <n> <hex>  a block with the timing n of fast_timings
      fast receive <n> <len>
      fast end             release the lines
+     c128 <0|1>           the computer tells the device that it is fast
      bus <steps>          the lines one step at a time, for the other loaders.
-                          A line is 1 ATN, 2 DATA, 4 CLOCK, or a sum of them:
+                          A line is 1 ATN, 2 DATA, 4 CLOCK, 8 SRQ, or a sum:
                           p<lines> pull these and release the others, l<lines>
                           h<lines> wait until all are low or high, m start to
                           count the time, t<us> wait until then, i<us> wait
@@ -64,8 +66,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-#define F_CPU       8000000ULL
-#define US(n)       ((n) * (F_CPU / 1000000))
+#define US(n)       ((n) * mhz)
 #define FLASH_SIZE  0x20000
 #define EEPROM_SIZE 4096
 #define RAMEND      0x40ff
@@ -78,7 +79,7 @@ enum {
   EECR = 0x3f, EEDR = 0x40, EEARL = 0x41, EEARH = 0x42,
   SPCR = 0x4c, SPSR = 0x4d, SPDR = 0x4e,
   RAMPZ = 0x5b, SPL = 0x5d, SREG = 0x5f,
-  PCICR = 0x68, PCMSK2 = 0x6d, TIMSK1 = 0x6f,
+  PCICR = 0x68, EICRA = 0x69, PCMSK2 = 0x6d, TIMSK1 = 0x6f,
   TCNT1H = 0x85, OCR1AL = 0x88, OCR1AH = 0x89,
   TCCR2B = 0xb1, TCNT2 = 0xb2, UCSR0A = 0xc0
 };
@@ -86,14 +87,19 @@ enum {
 /* SREG bits */
 enum { C = 1, Z = 2, N = 4, V = 8, S = 16, H = 32, T = 64, I = 128 };
 
-/* IEC lines on port C */
-enum { ATN = 1, DATA = 2, CLK = 4, LINES = 7 };
+/* IEC lines, the first three are on port C. SRQ is the clock of the fast serial mode */
+enum { ATN = 1, DATA = 2, CLK = 4, LINES = 7, SRQ = 8 };
 
 static uint8_t  flash[FLASH_SIZE];
 static uint8_t  mem[0x10000];           /* registers, I/O and RAM */
 static uint8_t  *eeprom;
 static uint32_t pc;                     /* in words */
 static uint64_t cycles;
+
+/* The board is a LarsP or evo2, or a plus: 16 MHz, IEC on port D, SRQ on PB2, */
+/* SS on PC7, card detect on PC6, buttons on PC2 and PC3, no display           */
+static int      plus;
+static uint64_t mhz = 8;
 
 static void die(const char *fmt, ...) {
   va_list ap;
@@ -114,12 +120,33 @@ static void die(const char *fmt, ...) {
 static uint8_t host_low;                /* lines the computer pulls */
 
 static uint8_t iec_lines(void) {
-  return ~(host_low | (mem[DDRC] & ~mem[PORTC])) & LINES;
+  uint8_t low;
+
+  if (plus) {
+    low = mem[DDRD] & ~mem[PORTD];
+    low = (low >> 2 & ATN) | (low >> 3 & DATA) | (low >> 1 & CLK) |
+          ((mem[DDRB] & ~mem[PORTB] & 4) << 1);
+  } else {
+    low = mem[DDRC] & ~mem[PORTC] & LINES;
+  }
+  return ~(host_low | low) & (LINES | SRQ);
 }
 
-/* Set the pin change flag, @old are the lines before the change */
+/* 1 if INT@n is set for this change of its line, EICRA selects the edge */
+static int edge(int n, uint8_t old, uint8_t now) {
+  uint8_t sense = mem[EICRA] >> (2 * n) & 3;
+
+  return (sense != 3 && old && !now) || ((sense & 1) && !old && now);
+}
+
+/* Set the interrupt flags, @old are the lines before the change */
 static void iec_changed(uint8_t old) {
-  if ((old ^ iec_lines()) & mem[PCMSK2])
+  uint8_t now = iec_lines();
+
+  if (plus)
+    mem[EIFR] |= edge(0, old & ATN, now & ATN) | edge(1, old & CLK, now & CLK) << 1 |
+                 edge(2, old & SRQ, now & SRQ) << 2;
+  else if ((old ^ now) & LINES & mem[PCMSK2])
     mem[PCIFR] |= 1 << 2;
 }
 
@@ -368,11 +395,15 @@ static void sd_deselect(void) {
   sd_state  = SD_COMMAND;
 }
 
-/* Exchange one byte, SS is PB4 */
+static int sd_selected(void) {
+  return plus ? mem[DDRC] & ~mem[PORTC] & 0x80 : !(mem[PORTB] & 0x10);
+}
+
+/* Exchange one byte */
 static uint8_t sd_exchange(uint8_t out) {
   uint8_t in = 0xff;
 
-  if (!card_present || (mem[PORTB] & 0x10))
+  if (!card_present || !sd_selected())
     return 0xff;
 
   if (sd_answerpos < sd_answerlen)
@@ -434,9 +465,12 @@ static uint64_t timer1_period(void) {
   return ((mem[OCR1AL] | mem[OCR1AH] << 8) + 1) * 64ULL;
 }
 
-/* Set the interrupt flag of the card detect switch, PD2 */
+/* Set the interrupt flag of the card detect switch, PD2 or PC6 */
 static void card_changed(void) {
-  mem[EIFR] |= 1 << 0;
+  if (plus)
+    mem[PCIFR] |= mem[PCMSK2] >> 4 & 4;
+  else
+    mem[EIFR] |= 1 << 0;
   sd_deselect();
   sd_idle = 1;
   card_new = 1;
@@ -453,18 +487,28 @@ static uint8_t read_mem(uint16_t addr) {
   val = mem[addr];
   switch (addr) {
   case PINA:
+    if (plus)                           /* parallel cable, nothing connected */
+      return ~mem[DDRA] | mem[PORTA];
     return (mem[DDRA] & mem[PORTA]) | (~mem[DDRA] & ~(buttons << 4));
 
   case PINB:
-    return mem[PORTB];
+    return plus ? ~mem[DDRB] | mem[PORTB] : mem[PORTB];
 
   case PINC:
+    if (plus)
+      return (mem[DDRC] & mem[PORTC]) |
+             (~mem[DDRC] & ~(buttons << 2 | (card_present ? 0x40 : 0)));
     val = 0xf8;
     if ((mem[PORTB] & 6) == 6)          /* the LCD drives the bus */
       val = (lcd_second ? lcd_out << 4 : lcd_out & 0xf0) | 8;
-    return (val & ~mem[DDRC]) | (mem[DDRC] & mem[PORTC] & 0xf8) | iec_lines();
+    return (val & ~mem[DDRC]) | (mem[DDRC] & mem[PORTC] & 0xf8) | (iec_lines() & LINES);
 
   case PIND:                            /* PD2: no card, PD6: protected */
+    if (plus) {
+      val = iec_lines();
+      return (~mem[DDRD] & 0xe3) | (mem[DDRD] & mem[PORTD] & 0xe3) |
+             (val & ATN) << 2 | (val & DATA) << 3 | (val & CLK) << 1;
+    }
     val = ~mem[DDRD] & ~0x44;
     if (!card_present)
       val |= 0x04;
@@ -498,6 +542,7 @@ static void write_mem(uint16_t addr, uint8_t val) {
   static const uint16_t prescaler2[] = { 0, 1, 8, 32, 64, 128, 256, 1024 };
   uint8_t  old;
   uint16_t n;
+  int      selected;
 
   if (addr > RAMEND)
     die("write to %04x", addr);
@@ -518,14 +563,26 @@ static void write_mem(uint16_t addr, uint8_t val) {
     mem[addr + 2] ^= val;
     break;
 
+  case DDRB:
   case DDRC:
+  case DDRD:
   case PORTC:
-    old = iec_lines();
+  case PORTD:
+    old      = iec_lines();
+    selected = sd_selected();
     mem[addr] = val;
     iec_changed(old);
+    if (plus && selected && !sd_selected())
+      sd_deselect();
     break;
 
   case PORTB:
+    if (plus) {
+      old = iec_lines();
+      mem[PORTB] = val;
+      iec_changed(old);
+      break;
+    }
     old = mem[PORTB];
     mem[PORTB] = val;
     if (~old & val & 0x10)
@@ -1071,7 +1128,7 @@ static void release(uint8_t lines) {
 
 static int fail(const char *text) {
   bus_error = text;
-  release(LINES);
+  release(LINES | SRQ);
   sleep_us(2000);
   return -1;
 }
@@ -1109,8 +1166,16 @@ static int send_byte(uint8_t byte, int eoi) {
   return 0;
 }
 
+static int host_fast;                   /* a C128: it sends a byte with SRQ before ATN */
+
 static void attention(void) {
   release(DATA);
+  for (int i = 0; host_fast && (iec_lines() & ATN) && i < 8; i++) {
+    pull(SRQ);
+    sleep_us(4);
+    release(SRQ);
+    sleep_us(4);
+  }
   pull(CLK);
   pull(ATN);
   sleep_us(1000);
@@ -1165,7 +1230,12 @@ static int receive_byte(int *eoi) {
     if (!wait_line(CLK, 0, 20000))
       return fail("no data");           /* no file on this channel */
   }
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; host_fast && plus && i < 8; i++) {
+    if (!wait_line(SRQ, 0, 5000) || !wait_line(SRQ, 1, 5000))
+      return fail("no fast byte");
+    byte = byte << 1 | !!(iec_lines() & DATA);
+  }
+  for (int i = 0; !(host_fast && plus) && i < 8; i++) {
     if (!wait_line(CLK, 1, 5000))
       return fail("clock stays low");
     sleep_us(5);
@@ -1331,7 +1401,7 @@ static int host_bus(char *steps, uint8_t *data) {
 
     switch (*step) {
     case 'p':
-      release(LINES & ~lines);
+      release((LINES | SRQ) & ~lines);
       pull(lines);
       break;
     case 'l':
@@ -1340,7 +1410,7 @@ static int host_bus(char *steps, uint8_t *data) {
         static char text[40];
 
         snprintf(text, sizeof(text), "%s%s%snot %s", lines & ATN ? "ATN " : "",
-                 lines & DATA ? "DATA " : "", lines & CLK ? "CLOCK " : "", *step == 'h' ? "high" : "low");
+                 lines & DATA ? "DATA " : "", lines & CLK ? "CLOCK " : lines & SRQ ? "SRQ " : "", *step == 'h' ? "high" : "low");
         fail(text);
         return 0;
       }
@@ -1360,7 +1430,7 @@ static int host_bus(char *steps, uint8_t *data) {
       swapcontext(&host_context, &cpu_context);
       break;
     case 'r':
-      data[len++] = iec_lines();
+      data[len++] = iec_lines() & LINES;
       break;
     default:
       die("unknown step %s", step);
@@ -1404,6 +1474,8 @@ static void host_main(void) {
       sleep_us(a * 1000);
     } else if (sscanf(line, "buttons %u", &a) == 1) {
       buttons = a & 3;
+    } else if (sscanf(line, "c128 %u", &a) == 1) {
+      host_fast = a;
     } else if (sscanf(line, "card %u", &a) == 1) {
       if (card_present != !!a) {
         card_present = !!a;
@@ -1466,6 +1538,10 @@ static void step(void) {
   if ((mem[SREG] & I) && !irq_delay) {
     if (mem[EIFR] & mem[EIMSK] & 1)
       interrupt(1, EIFR, 1);
+    else if (mem[EIFR] & mem[EIMSK] & 2)
+      interrupt(2, EIFR, 2);
+    else if (mem[EIFR] & mem[EIMSK] & 4)
+      interrupt(3, EIFR, 4);
     else if ((mem[PCIFR] & mem[PCICR]) & 4)
       interrupt(6, PCIFR, 4);
     else if (mem[TIFR1] & mem[TIMSK1] & 2)
@@ -1505,8 +1581,14 @@ int main(int argc, char **argv) {
   uint64_t eeprom_size, coverage_size;
   FILE    *f;
 
+  if (argc > 1 && !strcmp(argv[1], "-plus")) {
+    plus = 1;
+    mhz  = 16;
+    argv++;
+    argc--;
+  }
   if (argc < 4 || argc > 5 || !(f = fopen(argv[1], "rb"))) {
-    fprintf(stderr, "usage: %s firmware.bin card.img eeprom.bin [coverage.bin]\n", argv[0]);
+    fprintf(stderr, "usage: %s [-plus] firmware.bin card.img eeprom.bin [coverage.bin]\n", argv[0]);
     return 1;
   }
   memset(flash, 0xff, sizeof(flash));

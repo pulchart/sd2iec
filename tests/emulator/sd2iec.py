@@ -107,7 +107,7 @@ class Device:
 
     def __init__(self, card, eeprom, board, fail=(0,), bad_sector=0, card_present=True):
         self.process = subprocess.Popen(
-            [EMULATOR, FIRMWARE % board, card.path, eeprom] +
+            [EMULATOR, *(["-plus"] if board == "plus" else []), FIRMWARE % board, card.path, eeprom] +
             ([COVERAGE] if COVERAGE and board == BOARD else []),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
         self.transfers = 0
@@ -213,6 +213,10 @@ class Device:
         """Send a DOS command and return the status."""
         self.write(dev, 15, text)
         return self.status(dev)
+
+    def c128(self, on=True):
+        """The computer is a C128 and says so with each ATN."""
+        self._do("c128 %d" % on)
 
     # a fast loader, the timing is a number in fast_timings of emu.c
 

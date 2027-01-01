@@ -38,7 +38,7 @@ Other ways to run them:
 | `make test TESTS="--coverage"` | shows how much of the firmware the tests ran |
 | `make test-dist` | tests the firmware in `dist` and builds nothing |
 
-The tests load and save with most of the fast loaders that have a description in `doc`, such as GEOS, Wheels, Epyx FastLoad, Final Cartridge III and the loaders of demos. The emulator plays the program on the C64 by that description. Where the firmware differs from it, the test follows the firmware and says so. The programs themselves are not run. JiffyDOS, the clock chip, the parallel cable and the fast serial bus of the C128 with a fast loader are not emulated. Boards that are not wired like larsp or evo2 can only be tested on real hardware.
+The tests load and save with most of the fast loaders that have a description in `doc`, such as GEOS, Wheels, Epyx FastLoad, Final Cartridge III and the loaders of demos. The emulator plays the program on the C64 by that description. Where the firmware differs from it, the test follows the firmware and says so. The programs themselves are not run. JiffyDOS, the clock chip, and the parallel cable are not emulated. On `plus` the tests also load with Krill's loader over the fast serial bus of the C128, other programs that use this bus are not tested. Boards that are not wired like larsp, evo2 or plus can only be tested on real hardware.
 
 ## Test on a C128
 
@@ -143,11 +143,11 @@ These helpers save a lot of code:
 | `@only_on("larsp-oled")` | runs a slow test on one board only |
 | `with self.known_bug("text"):` | reports a bug of the firmware that is not fixed yet, and fails when it is fixed |
 
-A new disk image format is a class in `emulator/images.py` with its tracks and its BAM. When it is in `FORMATS`, all tests of the image formats run with it. A new board is a name in `TESTCONFIGS` in the `Makefile`, its options are read from `configs`.
+A new disk image format is a class in `emulator/images.py` with its tracks and its BAM. When it is in `FORMATS`, all tests of the image formats run with it. A new board that is wired like one of them is a name in `TESTCONFIGS` in the `Makefile`, its options are read from `configs`.
 
 ### The emulator
 
-`emulator/emu.c` executes the instructions of an ATmega1284P at 8 MHz. It has an SD card, the EEPROM, an LCD and the two buttons, all wired like on the larsp board. The computer on the other side of the bus uses the standard serial protocol.
+`emulator/emu.c` executes the instructions of an ATmega1284P at 8 MHz. It has an SD card, the EEPROM, an LCD and the two buttons, all wired like on the larsp board. With `-plus` it is the plus board at 16 MHz, without a display and with the fast serial bus. The computer on the other side of the bus uses the standard serial protocol, after `c128()` also the fast one.
 
 The time in the emulator only runs while a command is executed. The result of a test therefore does not depend on the speed of the PC.
 

@@ -76,7 +76,7 @@ check-size: dist
 
 # "make test" runs the firmware of the TESTCONFIGS boards in an emulator, see
 # tests/README.md. TESTS="-k name" runs only the tests with that name.
-TESTCONFIGS := larsp larsp-lcd larsp-oled evo2 evo2-lcd evo2-oled
+TESTCONFIGS := larsp larsp-lcd larsp-oled evo2 evo2-lcd evo2-oled plus
 HOSTCC      ?= cc
 PYTHON      ?= python3
 RUNTESTS     = $(PYTHON) -B tests/run.py --boards $(TESTCONFIGS)
