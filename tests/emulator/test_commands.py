@@ -1,5 +1,6 @@
 """DOS commands."""
 
+import os
 import random
 
 from boards import needs
@@ -147,12 +148,23 @@ class Commands(TestCase):
                          {"DISK.D64": self.disk(ONE=SHORT)})
         if place == "D64":
             dev.command(8, "CD:DISK.D64")
+        dev.save(8, "TWO", SHORT)
         dev.command(8, "EL:ONE")
-        dev.command(8, "S:ONE")
+        status = dev.command(8, "S:ONE,TWO")
+        self.assertEqual(status.split(",")[::2], ["01", "01"])
         self.assertEqual(dev.directory(8)[1], {"ONE": "PRG<"})
         dev.command(8, "EU:ONE")
         self.assertStatus(dev.command(8, "S:ONE"), 1)
         self.assertEqual(dev.directory(8)[1], {})
+
+    def test_card_size(self):
+        """DI gives the number of sectors of the card."""
+        dev = self.start({})
+        dev.open(8, 2, "#")
+        dev.write(8, 15, b"DI\2\0\0")
+        dev.write(8, 15, "B-P 2 4")
+        self.assertEqual(int.from_bytes(dev.read(8, 2, 4), "little"), os.path.getsize(self.card.path) // 524288 * 1024)
+        dev.close(8, 2)
 
     @staticmethod
     def disk(**files):

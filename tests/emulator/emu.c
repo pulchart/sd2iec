@@ -301,7 +301,7 @@ static void sd_put_data(const uint8_t *data, int len) {
 }
 
 static void sd_command(void) {
-  static const uint8_t reg[16];
+  static uint8_t reg[16];
   uint32_t arg = (uint32_t)sd_cmd[1] << 24 | sd_cmd[2] << 16 | sd_cmd[3] << 8 | sd_cmd[4];
   uint64_t offset = (uint64_t)arg * 512;
   int      acmd = sd_acmd;
@@ -346,8 +346,12 @@ static void sd_command(void) {
     sd_put(sd_cmd[3] & 15);
     sd_put(sd_cmd[4]);
     break;
-  case 9:                               /* SEND_CSD, SEND_CID */
-  case 10:
+  case 9:                               /* SEND_CSD, the size in units of 512 KB */
+    reg[7] = ((card_size >> 19) - 1) >> 16;
+    reg[8] = ((card_size >> 19) - 1) >> 8;
+    reg[9] = (card_size >> 19) - 1;
+    /* fall through */
+  case 10:                              /* SEND_CID */
     sd_put(0);
     sd_put_data(reg, 16);
     break;

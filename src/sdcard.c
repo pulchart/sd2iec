@@ -716,7 +716,6 @@ DRESULT disk_write(BYTE drv, const BYTE *buffer, DWORD sector, BYTE count) __att
  */
 DRESULT sd_getinfo(BYTE drv, BYTE page, void *buffer) {
   uint8_t buf[18];
-  uint8_t res;
   uint32_t capacity;
 
   if (drv >= MAX_CARDS)
@@ -734,11 +733,8 @@ DRESULT sd_getinfo(BYTE drv, BYTE page, void *buffer) {
     return RES_ERROR;
   }
 
-  /* Wait for data token */
-  // FIXME: Timeout?
-  do {
-    res = spi_rx_byte();
-  } while (res == 0);
+  if (!expect_byte(0xfe))
+    return card_error();
 
   spi_rx_block(buf, 18);
   deselect_card();

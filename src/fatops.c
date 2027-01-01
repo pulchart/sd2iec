@@ -1856,6 +1856,8 @@ uint8_t fat_delete(path_t *path, cbmdirent_t *dent) {
   res = f_unlink(partition[path->part].fatfs, dent->pvt.fat.realname);
 
   update_leds();
+  if (res == FR_DENIED)                 /* locked, the next files can be deleted */
+    return 0;
 
   parse_error(res,0);
   if (res == FR_OK)
