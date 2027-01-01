@@ -129,6 +129,17 @@ static void iec_idle_card_change(void) {
 #  define iec_idle_card_change() do {} while (0)
 #endif
 
+/* Sleep while the bus is idle, but not if ATN has just come. If it is already */
+/* over, nothing else releases DATA after the ATN interrupt has pulled it.     */
+static void iec_idle_sleep(void) {
+  disable_interrupts();
+  if (IEC_ATN) {
+    set_data(1);
+    system_sleep();
+  }
+  enable_interrupts();
+}
+
 /* IEC ATN handler (if Dreamload is not used) */
 #ifndef CONFIG_LOADER_DREAMLOAD
 IEC_ATN_HANDLER {
@@ -696,7 +707,7 @@ void iec_mainloop(void) {
         }
         iec_idle_card_change();
         lp_tick();
-        system_sleep();
+        iec_idle_sleep();
       }
 
       iec_data.bus_state = BUS_FOUNDATN;
@@ -730,7 +741,7 @@ void iec_mainloop(void) {
         DS_TICK();
         iec_idle_card_change();
         lp_tick();
-        system_sleep();
+        iec_idle_sleep();
       }
       break;
 #endif
