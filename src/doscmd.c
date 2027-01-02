@@ -1174,7 +1174,7 @@ static void parse_block(void) {
 static void parse_copy(void) {
   path_t srcpath,dstpath;
   uint8_t *srcname,*dstname,*tmp,*tok,*srcend;
-  uint8_t savedtype;
+  uint8_t savedtype, recordlen;
   int8_t res;
   buffer_t *srcbuf,*dstbuf;
   cbmdirent_t dent;
@@ -1281,6 +1281,7 @@ static void parse_copy(void) {
     return;
 
   savedtype = 0;
+  recordlen = 0;
   srcname = ustr1tok(srcname,',',&tmp);
   while (srcname != NULL) {
     /* Parse the source path */
@@ -1304,8 +1305,20 @@ static void parse_copy(void) {
         goto cleanup;
       }
       open_rel(&srcpath, &dent, srcbuf, 0, 1);
+      if (current_error != 0)
+        goto cleanup;
+      if (savedtype != 0 && recordlen != srcbuf->recordlen) {
+        set_error(ERROR_RECORD_MISSING);
+        goto cleanup;
+      }
+      /* The records are copied like any other data */
+      recordlen = srcbuf->recordlen;
+      srcbuf->recordlen = 0;
+      srcbuf->random = 1;       /* no CR for an empty file */
+      srcbuf->seek(srcbuf, 0, 0);
+      srcbuf->position = 2;     /* seek moved it back to lastused */
     } else {
-      if (savedtype != 0 && savedtype == TYPE_REL) {
+      if (savedtype == TYPE_REL) {
         set_error(ERROR_FILE_TYPE_MISMATCH);
         goto cleanup;
       }
@@ -1335,10 +1348,13 @@ static void parse_copy(void) {
 #endif
       memset(&dent, 0, sizeof(dent));
       ustrncpy(dent.name, dstname, CBM_NAME_LENGTH);
-      if (savedtype == TYPE_REL)
-        open_rel(&dstpath, &dent, dstbuf, srcbuf->recordlen, 1);
-      else
-        open_write(&dstpath, &dent, savedtype, dstbuf, 0);
+      if (savedtype == TYPE_REL && partition[dstpath.part].fop != &fatops) {
+        set_error(ERROR_SYNTAX_UNABLE);
+        goto cleanup;
+      }
+      dstbuf->recordlen = recordlen;
+      open_write(&dstpath, &dent, savedtype, dstbuf, 0);
+      dstbuf->recordlen = 0;
 
       if (current_error != 0) {
         goto cleanup;
@@ -1362,16 +1378,10 @@ static void parse_copy(void) {
     while (1) {
       uint8_t tocopy;
 
-      if (savedtype == TYPE_REL)
-        tocopy = srcbuf->recordlen;
-      else
-        tocopy = 256-dstbuf->position;
+      tocopy = 256-dstbuf->position;
 
       if (tocopy > (srcbuf->lastused - srcbuf->position+1))
         tocopy = srcbuf->lastused - srcbuf->position + 1;
-
-      if (tocopy > 256-dstbuf->position)
-        tocopy = 256-dstbuf->position;
 
       memcpy(dstbuf->data + dstbuf->position,
              srcbuf->data + srcbuf->position,
@@ -1386,11 +1396,11 @@ static void parse_copy(void) {
         break;
 
       /* Refill the buffers if required */
-      if (srcbuf->recordlen || srcbuf->position++ == srcbuf->lastused)
+      if (srcbuf->position++ == srcbuf->lastused)
         if (srcbuf->refill(srcbuf))
           goto cleanup;
 
-      if (dstbuf->recordlen || dstbuf->position == 0)
+      if (dstbuf->position == 0)
         if (dstbuf->refill(dstbuf))
           goto cleanup;
     }

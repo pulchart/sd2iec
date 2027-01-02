@@ -276,6 +276,26 @@ class Names(TestCase):
         self.power_off()
         self.assertEqual(self.card.read(file), before)
 
+    @each(1, 2, 3, 4, 5)
+    def test_copy_rel(self, mode):
+        """C copies one or more REL files in XE{}, the records stay the same."""
+        dev = self.mode(mode, {"DATA": OLD})
+        self.write_rel(dev, 40)
+        self.assertStatus(dev.command(8, "C:COPY=REC"), 0)
+        dev.open(8, 2, b"EMPTY,L,\x14")
+        dev.close(8, 2)
+        self.assertStatus(dev.command(8, "C:TWICE=EMPTY,REC,EMPTY,REC"), 0)
+        self.assertStatus(dev.command(8, "C:MIXED=REC,DATA"), 64)
+        self.assertEqual({n: t for n, t in dev.directory(8)[1].items() if n in ("COPY", "TWICE")}, {"COPY": "REL", "TWICE": "REL"})
+        for name, records in ("COPY", 40), ("TWICE", 80):
+            dev.open(8, 2, name + ",L")
+            for record in 1, 2, records // 2 + 1, records:
+                dev.write(8, 15, b"P\x62" + bytes([record, 0, 1]))
+                self.assertEqual(dev.read(8, 2), b"RECORD %d" % ((record - 1) % 40 + 1))
+            dev.write(8, 15, b"P\x62" + bytes([records + 2, 0, 1]))
+            self.assertStatus(dev.status(8), 50)
+            dev.close(8, 2)
+
     def write_rel(self, dev, records):
         dev.open(8, 2, "REC,L,\x14")
         for record in range(1, records + 1):

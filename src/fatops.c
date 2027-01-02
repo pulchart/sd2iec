@@ -923,6 +923,8 @@ uint8_t fat_file_seek(buffer_t *buf, uint32_t position, uint8_t index) {
  *
  */
 static uint8_t fat_file_sync(buffer_t *buf) {
+  if (!buf->recordlen)          /* a copy reads all records as one file */
+    return fat_file_read(buf);
   return fat_file_seek(buf,buf->fptr + buf->recordlen,0);
 }
 
@@ -1416,7 +1418,7 @@ void fat_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
       res = f_lseek(&buf->pvt.fat.fh, f_size(&buf->pvt.fat.fh));
     buf->fptr = f_size(&buf->pvt.fat.fh) - buf->pvt.fat.headersize;
   } else
-    res = create_file(path, dent, type, buf, 0);
+    res = create_file(path, dent, type, buf, buf->recordlen);   /* set only for a copy of a REL file */
 
   if (res != FR_OK) {
     parse_error(res,0);
