@@ -407,6 +407,27 @@ class Commands(TestCase):
         self.assertEqual(dev.load(8, "!:B"), DATA[:300])
         self.assertStatus(dev.command(8, "S!:A"), 1)
 
+    def test_format_eeprom_with_an_open_file(self):
+        """N!: ends a file that is being written, the next file is not changed."""
+        dev = self.start({})
+        dev.open(8, 2, "!:A,P,W")
+        dev.write(8, 2, DATA[:300])
+        self.assertStatus(dev.command(8, "N!:X"), 0)
+        self.assertStatus(dev.save(8, "!:B", DATA[:500]), 0)
+        dev.try_write(8, 2, SHORT * 30)
+        dev.close(8, 2)
+        self.assertEqual(dev.load(8, "!:B"), DATA[:500])
+        self.assertEqual(set(dev.directory(8, "$!")[1]), {"B"})
+        dev.open(8, 2, "!:C,P,W")
+        dev.write(8, 2, SHORT)
+        for i in range(20):
+            if dev.save(8, "!:%d" % i, DATA[:1000])[:2] == "72":
+                break
+        else:
+            self.fail("the EEPROM is not full")
+        self.assertStatus(dev.command(8, "N!:X"), 0)
+        self.assertEqual(dev.directory(8, "$!")[1], {})
+
     def test_second_append_to_an_eeprom_file(self):
         """A file in the EEPROM that is being written cannot be opened with ,A too."""
         dev = self.start({})

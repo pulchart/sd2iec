@@ -250,19 +250,26 @@ static void eefs_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8
   buf->refill(buf);
 }
 
+/* A file that is being written, fh is its entry or NULL for any */
+static buffer_t *find_writer(eefs_fh_t *fh) {
+  for (buffer_t *buf = buffers; buf < buffers + CONFIG_BUFFER_COUNT; buf++)
+    if (buf->allocated && buf->refill == eefs_refill_write &&
+        (fh == NULL || buf->pvt.eefh.entry == fh->entry))
+      return buf;
+
+  return NULL;
+}
+
 /* Sets error 60 and returns 1 if the file is open for writing: a second one */
 /* would write to the same place, and the entry must not go to another file. */
 static uint8_t eefs_in_use(cbmdirent_t *dent) {
   eefs_fh_t fh;
 
-  if (eepromfs_open(dent->name, &fh, EEFS_MODE_READ) == EEFS_ERROR_OK)
-    for (buffer_t *buf = buffers; buf < buffers + CONFIG_BUFFER_COUNT; buf++)
-      if (buf->allocated && buf->refill == eefs_refill_write &&
-          buf->pvt.eefh.entry == fh.entry) {
-        set_error(ERROR_WRITE_FILE_OPEN);
-        return 1;
-      }
-  return 0;
+  if (eepromfs_open(dent->name, &fh, EEFS_MODE_READ) != EEFS_ERROR_OK || find_writer(&fh) == NULL)
+    return 0;
+
+  set_error(ERROR_WRITE_FILE_OPEN);
+  return 1;
 }
 
 static void eefs_open_write(path_t *path, cbmdirent_t *dent, uint8_t type,
@@ -390,6 +397,11 @@ static void eefs_format(path_t *path, uint8_t *name, uint8_t *id) {
   (void)path;
   (void)name;
   (void)id;
+
+  /* a file that is being written would continue in the next one */
+  buffer_t *buf;
+  while ((buf = find_writer(NULL)) != NULL)
+    free_buffer(buf);
 
   eepromfs_format();
 }
