@@ -306,7 +306,7 @@ Every update needs the programmer. avrdude erases the whole chip.
 
 ```
 avrdude -c usbasp -P usb -p m1284p \
-  -U flash:w:dist/sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin:r \
+  -U flash:w:dist/sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin:r \
   -U efuse:w:0xFD:m \
   -U hfuse:w:0xD2:m \
   -U lfuse:w:0xE7:m
@@ -316,7 +316,7 @@ Fuses already set, firmware only:
 
 ```
 avrdude -c usbasp -P usb -p m1284p \
-  -U flash:w:dist/sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin:r
+  -U flash:w:dist/sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin:r
 ```
 
 ### With bootloader
@@ -350,7 +350,7 @@ To write the firmware with the programmer, write both in one command. The progra
 ```
 avrdude -c usbasp -P usb -p m1284p \
   -U flash:w:dist/sd2iec-bootloader-1.0-m1284p-larsp.hex:i \
-  -U flash:w:dist/sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin:r
+  -U flash:w:dist/sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin:r
 ```
 
 ## Build
@@ -367,7 +367,7 @@ The binary is `obj-m1284p-larsp-oled/sd2iec.bin`. The bootloader, as `obj-m1284p
 make CONFIG=configs/config-larsp-oled bootloader
 ```
 
-All configs, into `dist/` as `sd2iec-<version>-<mcu>-<config>.bin`, for example `sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin`:
+All configs, into `dist/` as `sd2iec-<version>-<mcu>-<config>.bin`, for example `sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin`:
 
 ```
 make dist
@@ -383,7 +383,7 @@ This builds the bootloaders too, as `sd2iec-bootloader-<version>-<mcu>-<board>.h
 
 ## Version
 
-The version format is `<major>.<build>[.<revision>]-JPU[+LCD|+OLED]`, for example `1.208.3-JPU`, `1.208.3-JPU+LCD` and `1.208.3-JPU+OLED`.
+The version format is `<major>.<build>[.<revision>]-JPU[+LCD|+OLED]`, for example `1.208.4-JPU`, `1.208.4-JPU+LCD` and `1.208.4-JPU+OLED`.
 
 | Part | Meaning |
 |---|---|
@@ -398,9 +398,9 @@ The bootloader has its own version, for example `1.0`. It is in the file name, a
 
 | Where | Example |
 |---|---|
-| Error channel (`UI`) | `SD2IEC V1.208.3-JPU+OLED` |
-| LCD line 1 | `SD2IEC 1.208.3` |
-| File name | `sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin` |
+| Error channel (`UI`) | `SD2IEC V1.208.4-JPU+OLED` |
+| LCD line 1 | `SD2IEC 1.208.4` |
+| File name | `sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin` |
 
 The version is set in `version.mk`. The boot loader flashes every build.
 
