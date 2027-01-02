@@ -76,8 +76,14 @@ bool scan_n0s_iffl(UNUSED_PARAMETER) {
   // laid out as two actual uint8_t[208] tables. The scanner's job is to translate
   // this LBA table into actual track/sector by following the container's sector
   // chain.
-  uint8_t * const vfile_lba_lo = find_buffer(BUFFER_SYS_CAPTURE1)->data;
-  uint8_t * const vfile_lba_hi = find_buffer(BUFFER_SYS_CAPTURE2)->data;
+  buffer_t *lo = find_buffer(BUFFER_SYS_CAPTURE1);
+  buffer_t *hi = find_buffer(BUFFER_SYS_CAPTURE2);
+  if (!buf || !lo || !hi) {
+    free_buffer(buf);
+    return false;
+  }
+  uint8_t * const vfile_lba_lo = lo->data;
+  uint8_t * const vfile_lba_hi = hi->data;
 
   // Sector LO/HI double as vfile start sector/track, use aliases for clarity
   uint8_t * const vfile_start_sector = vfile_lba_lo;
@@ -89,12 +95,12 @@ bool scan_n0s_iffl(UNUSED_PARAMETER) {
   uint8_t s = d64_lastread.sector;
 
   uint8_t vfile_index = 0;
-  uint8_t sector_count = 0;
+  uint16_t sector_count = 0;
 
   // Follow the chain and translate "vfile LBA" into physical track/sector
   while (t) {
     read_sector(buf, current_part, t, s);
-    if (sector_count == ((vfile_lba_hi[vfile_index] << 8) | vfile_lba_lo[vfile_index])) {
+    if (sector_count == (uint16_t)((vfile_lba_hi[vfile_index] << 8) | vfile_lba_lo[vfile_index])) {
       vfile_start_track[vfile_index] = t;
       vfile_start_sector[vfile_index] = s;
       vfile_index++;

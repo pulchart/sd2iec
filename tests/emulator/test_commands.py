@@ -1,5 +1,6 @@
 """DOS commands."""
 
+import os
 import random
 
 from boards import needs
@@ -56,6 +57,48 @@ class Commands(TestCase):
         self.assertStatus(dev.status(8), 0)
         self.assertEqual(self.card.read("ONE"), SHORT + b"more")
 
+    def test_scratch_skips_an_open_file(self):
+        """S with a pattern deletes all files but the one that is being written, and gives 60."""
+        dev = self.start(dict.fromkeys(("T1", "T2", "T3", "OTHER"), SHORT))
+        dev.open(8, 2, "T2,P,A")
+        dev.write(8, 2, b"more")
+        self.assertStatus(dev.command(8, "S:T*"), 60)
+        dev.close(8, 2)
+        self.assertEqual(set(dev.directory(8)[1]), {"T2", "OTHER"})
+        self.assertEqual(dev.load(8, "T2"), SHORT + b"more")
+        self.assertStatus(dev.command(8, "S:T*"), 1)
+
+    @each("SEQ", "USR", "REL")
+    def test_new_file_has_its_name_while_it_is_open(self, type):
+        """A new {} file is found by its name before it is closed."""
+        dev = self.start({"OTHER": SHORT})
+        dev.open(8, 2, b"LOG,L,\x32" if type == "REL" else "LOG,%s,W" % type[0])
+        dev.write(8, 2, b"HELLO")
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(dev.directory(8)[1], {"OTHER": "PRG", "LOG": type})
+        for command in "S:LOG", "R:NEW=LOG":
+            self.assertStatus(dev.command(8, command), 60)
+        self.assertStatus(dev.command(8, "C:LOG=OTHER"), 63)
+        if type != "REL":
+            for name, error in ("LOG,%s,W", 63), ("@:LOG,%s,W", 60), ("LOG,%s,A", 60):
+                dev.open(8, 3, name % type[0])
+                self.assertStatus(dev.status(8), error)
+                dev.close(8, 3)
+        dev.close(8, 2)
+        self.assertEqual(set(self.card.listing()), {"LOG.%s00" % type[0], "OTHER"})
+        if type != "REL":
+            self.assertEqual(dev.load(8, "LOG,%s,R" % type[0]), b"HELLO")
+
+    def test_position_in_a_file_for_writing(self):
+        """P back in a file that is only open for writing ends it, the data stays."""
+        dev = self.start({})
+        dev.open(8, 2, "ONE,P,W")
+        dev.write(8, 2, DATA)
+        dev.command(8, b"P\x02" + bytes(4))
+        dev.close(8, 2)
+        self.power_off()
+        self.assertEqual(self.card.read(self.card.names()[0]), DATA)
+
     def test_two_open_files(self):
         """Read one file while another one is written."""
         dev = self.start({"ONE": DATA})
@@ -94,6 +137,16 @@ class Commands(TestCase):
         self.assertEqual(dev.read(8, 2, 50), DATA[1000:1050])
         dev.write(8, 15, b"P\x02" + (5).to_bytes(4, "little"))
         self.assertEqual(dev.read(8, 2, 50), DATA[5:55])
+
+    def test_position_behind_the_end(self):
+        """P behind the end gives 50 and one CR, and the file can be positioned again."""
+        dev = self.start({"ONE": DATA})
+        dev.open(8, 2, "ONE,P,R")
+        self.assertStatus(dev.command(8, b"P\x02" + (len(DATA) + 600).to_bytes(4, "little")), 50)
+        self.assertEqual(dev.read(8, 2), b"\r")
+        self.assertIn(dev.try_read(8, 2, 20), (None, b"", b"\r"))
+        self.assertStatus(dev.command(8, b"P\x02" + bytes(4)), 0)
+        self.assertEqual(dev.read(8, 2, 20), DATA[:20])
 
     def test_position_in_d64(self):
         """P gives 31 for a file in a D64, reading goes on."""
@@ -147,12 +200,57 @@ class Commands(TestCase):
                          {"DISK.D64": self.disk(ONE=SHORT)})
         if place == "D64":
             dev.command(8, "CD:DISK.D64")
+        dev.save(8, "TWO", SHORT)
         dev.command(8, "EL:ONE")
-        dev.command(8, "S:ONE")
+        status = dev.command(8, "S:ONE,TWO")
+        self.assertEqual(status.split(",")[::2], ["01", "01"])
         self.assertEqual(dev.directory(8)[1], {"ONE": "PRG<"})
         dev.command(8, "EU:ONE")
         self.assertStatus(dev.command(8, "S:ONE"), 1)
         self.assertEqual(dev.directory(8)[1], {})
+
+    def test_rename_on_another_drive(self):
+        """R:NEW=1:OLD renames on drive 1, where NEW must not exist."""
+        self.two_partitions(SHORT)
+        dev = self.start()
+        for command, status in ("R:NEW=2:PART2", 0), ("R:PART1=2:NEW", 0), ("R1:PART1=2:PART1", 63):
+            self.assertStatus(dev.command(8, command), status)
+        self.assertEqual(dev.directory(8, "$1")[1], {"PART1": "PRG"})
+        self.assertEqual(dev.directory(8, "$2")[1], {"PART1": "PRG"})
+        dev.command(8, "MD:SUB")
+        dev.command(8, "CD:SUB")
+        self.assertStatus(dev.command(8, "R:NEW=2:PART1"), 0)
+        self.assertEqual(dev.directory(8, "$2")[1], {"NEW": "PRG"})
+
+    def test_rename_with_one_path(self):
+        """The path of the new name is also that of an old name without one, like on a CMD FD."""
+        self.two_partitions(SHORT)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "R2:NEW=PART2"), 0)
+        self.assertEqual(dev.directory(8, "$2")[1], {"NEW": "PRG"})
+        dev = self.start({"C": SHORT, "SUB/C": DATA})
+        self.assertStatus(dev.command(8, "R/SUB/:D=C"), 0)
+        self.assertEqual(dev.load(8, "C"), SHORT)
+        self.assertEqual(dev.load(8, "/SUB/:D"), DATA)
+
+    def test_lock_after_another_command(self):
+        """L locks the named file, whatever command came before."""
+        dev = self.start({"ONE": SHORT, "ONEE": SHORT})
+        dev.command(8, "S:NONE")
+        self.assertStatus(dev.command(8, "L:ONE"), 0)
+        self.assertEqual(dev.directory(8)[1], {"ONE": "PRG<", "ONEE": "PRG"})
+        dev.command(8, "S:NONE")
+        self.assertStatus(dev.command(8, "L:ONE"), 0)
+        self.assertEqual(dev.directory(8)[1], {"ONE": "PRG", "ONEE": "PRG"})
+
+    def test_card_size(self):
+        """DI gives the number of sectors of the card."""
+        dev = self.start({})
+        dev.open(8, 2, "#")
+        dev.write(8, 15, b"DI\2\0\0")
+        dev.write(8, 15, "B-P 2 4")
+        self.assertEqual(int.from_bytes(dev.read(8, 2, 4), "little"), os.path.getsize(self.card.path) // 524288 * 1024)
+        dev.close(8, 2)
 
     @staticmethod
     def disk(**files):
@@ -261,6 +359,55 @@ class Commands(TestCase):
         self.assertStatus(dev.command(8, "XI1"), 0)
         self.assertEqual(dev.directory(8)[1], {"DISK.D64": "DIR"})
 
+    def test_missing_partition(self):
+        """Commands for a partition that is not there give an error."""
+        dev = self.start({"SUB/ONE": SHORT})
+        for command in "RD9:SUB", "MD9:NEW", "CD9:SUB", "S9:ONE", "R9:TWO=ONE", "C9:TWO=ONE", "N9:X,01", "V9", "CP9":
+            with self.subTest(command):
+                self.assertGreaterEqual(int(dev.command(8, command)[:2]), 20)
+                self.assertRegex(dev.command(8, "UI"), "^73,")
+        self.assertEqual(self.card.listing(), ["SUB", "SUB/ONE"])
+
+    def test_eeprom_replace(self):
+        """SAVE"@!:NAME" replaces the file in the EEPROM and writes nothing to the card."""
+        dev = self.start({"ONE": DATA})
+        self.assertStatus(dev.save(8, "@!:ONE", SHORT), 0)
+        self.assertEqual(dev.load(8, "!:ONE"), SHORT)
+        self.assertStatus(dev.save(8, "@!:ONE", DATA[:600]), 0)
+        self.assertEqual(dev.load(8, "!:ONE"), DATA[:600])
+        dev.open(8, 2, "!:TWO,P,W")
+        dev.open(8, 3, "@!:TWO,P,W")
+        self.assertStatus(dev.status(8), 60)
+        dev.close(8, 3)
+        dev.write(8, 2, SHORT)
+        dev.close(8, 2)
+        self.assertEqual(dev.load(8, "!:TWO"), SHORT)
+        self.assertEqual(self.card.listing(), ["ONE"])
+        self.assertEqual(self.card.read("ONE"), DATA)
+
+    def test_replace_by_an_unknown_type(self):
+        """"@:ONE,L" keeps the old file where REL files cannot be stored, "@!:ONE,V,W" in the EEPROM."""
+        dev = self.start({"DISK.D64": D64()})
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        for place, types in ("", (b",L,\x32",)), ("!", (b",L,\x32", b",V,W")):
+            self.assertStatus(dev.save(8, place + ":ONE", SHORT), 0)
+            for filetype in types:
+                with self.subTest(place + filetype.decode()):
+                    dev.open(8, 2, b"@" + place.encode() + b":ONE" + filetype)
+                    self.assertStatus(dev.status(8), 31)
+                    dev.close(8, 2)
+                    self.assertEqual(dev.load(8, place + ":ONE"), SHORT)
+
+    def test_replace_by_rel_without_a_length(self):
+        """"@:ONE,L" without a record length keeps the old file."""
+        dev = self.start({"ONE": SHORT})
+        for name in b"@:ONE,L", b"@:ONE,L,", b"@:ONE,L,\0":
+            dev.open(8, 2, name)
+            self.assertStatus(dev.status(8), 31)
+            dev.close(8, 2)
+            self.assertEqual(dev.load(8, "ONE"), SHORT)
+        self.assertEqual(self.card.listing(), ["ONE"])
+
     def test_eeprom_files(self):
         """A file in the EEPROM survives a power off."""
         dev = self.start({})
@@ -284,6 +431,86 @@ class Commands(TestCase):
         self.assertEqual(dev.load(8, "!:NEW"), SHORT + b"TWO")
         self.assertEqual(dev.load(8, "!:THREE"), SHORT + b"THREE")
         self.assertEqual(dev.load(8, "!:FOUR"), DATA[:1000])
+
+    def test_scratch_many_eeprom_files(self):
+        """Save and scratch in the EEPROM more often than it has places for files."""
+        dev = self.start({})
+        for _ in range(20):
+            self.assertStatus(dev.save(8, "!:X", DATA[:900]), 0)
+            self.assertStatus(dev.command(8, "S!:X"), 1)
+
+    def test_scratch_an_open_eeprom_file(self):
+        """A file in the EEPROM that is open for writing cannot be scratched."""
+        dev = self.start({})
+        dev.open(8, 2, "!:A,P,W")
+        dev.write(8, 2, b"0123456789")
+        self.assertStatus(dev.command(8, "S!:A"), 60)
+        self.assertStatus(dev.save(8, "!:B", DATA[:300]), 0)
+        dev.close(8, 2)
+        dev = self.start()
+        self.assertEqual(dev.load(8, "!:A"), b"0123456789")
+        self.assertEqual(dev.load(8, "!:B"), DATA[:300])
+        self.assertStatus(dev.command(8, "S!:A"), 1)
+
+    def test_format_eeprom_with_an_open_file(self):
+        """N!: ends a file that is being written, the next file is not changed."""
+        dev = self.start({})
+        dev.open(8, 2, "!:A,P,W")
+        dev.write(8, 2, DATA[:300])
+        self.assertStatus(dev.command(8, "N!:X"), 0)
+        self.assertStatus(dev.save(8, "!:B", DATA[:500]), 0)
+        dev.try_write(8, 2, SHORT * 30)
+        dev.close(8, 2)
+        self.assertEqual(dev.load(8, "!:B"), DATA[:500])
+        self.assertEqual(set(dev.directory(8, "$!")[1]), {"B"})
+        dev.open(8, 2, "!:C,P,W")
+        dev.write(8, 2, SHORT)
+        for i in range(20):
+            if dev.save(8, "!:%d" % i, DATA[:1000])[:2] == "72":
+                break
+        else:
+            self.fail("the EEPROM is not full")
+        self.assertStatus(dev.command(8, "N!:X"), 0)
+        self.assertEqual(dev.directory(8, "$!")[1], {})
+
+    def test_second_append_to_an_eeprom_file(self):
+        """A file in the EEPROM that is being written cannot be opened with ,A too."""
+        dev = self.start({})
+        dev.save(8, "!:X", SHORT)
+        dev.open(8, 2, "!:X,P,A")
+        dev.write(8, 2, DATA[:200])
+        dev.open(8, 3, "!:X,P,A")
+        self.assertStatus(dev.status(8), 60)
+        dev.close(8, 3)
+        dev.write(8, 2, DATA[200:300])
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(dev.load(8, "!:X"), SHORT + DATA[:300])
+        self.assertStatus(dev.command(8, "S!:X"), 1)
+
+    def test_append_to_eeprom_files(self):
+        """,A adds to files of several lengths in the EEPROM."""
+        dev = self.start({})
+        for size in 0, 1, 63, 64, 65, 300, 640, 900:
+            with self.subTest(size):
+                dev.save(8, "!:X", DATA[:size])
+                start = len(dev.load(8, "!:X") or b"")
+                for part in DATA[1000:1003], DATA[1100:1400]:
+                    dev.open(8, 2, "!:X,P,A")
+                    dev.write(8, 2, part)
+                    dev.close(8, 2)
+                    self.assertStatus(dev.status(8), 0)
+                self.assertEqual(dev.load(8, "!:X")[start:], DATA[1000:1003] + DATA[1100:1400])
+                self.assertEqual(dev.load(8, "!:X")[:size], DATA[:size])
+                self.assertStatus(dev.command(8, "S!:X"), 1)
+
+    def test_long_name_in_the_eeprom(self):
+        """A new name with more than 16 letters is cut in the EEPROM."""
+        dev = self.start({})
+        self.assertStatus(dev.save(8, "!:X", SHORT), 0)
+        self.assertStatus(dev.command(8, "R!:ABCDEFGHIJKLMNOPQRST=!:X"), 0)
+        self.assertEqual(dev.directory(8, "$!")[1], {"ABCDEFGHIJKLMNOP": "PRG"})
+        self.assertEqual(dev.load(8, "!:ABCDEFGHIJKLMNOP"), SHORT)
 
     def test_format_the_eeprom(self):
         """N!: deletes the files in the EEPROM and keeps the settings and the card."""

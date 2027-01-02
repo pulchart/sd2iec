@@ -444,15 +444,15 @@ eefs_error_t eepromfs_open(uint8_t *name, eefs_fh_t *fh, uint8_t flags) {
       }
 
       /* search for last allocated sector */
-      uint8_t sectoridx = 0;
+      fh->cur_sindex = (uint8_t)-1;
       for (uint8_t i = 0; i < curentry_max_sectors(); i++) {
         if (listptr->sectors[i] == SECTOR_FREE)
           break;
 
-        sectoridx = i;
+        fh->cur_sindex = i;
+        fh->cur_sector = listptr->sectors[i];
       }
 
-      fh->cur_sector  = listptr->sectors[sectoridx];
       fh->cur_entry   = diridx;
       fh->cur_offset  = fh->size;
       fh->cur_soffset = fh->size % EEPROMFS_SECTORSIZE;
@@ -692,6 +692,7 @@ eefs_error_t eepromfs_delete(uint8_t *name) {
     /* erase the current entry */
     memset(listptr, 0xff, sizeof(*listptr));
     write_entry(old_diridx);
+    set_bit(used_entries, old_diridx, false);
 
     /* read next entry */
     if (diridx != 0xff)

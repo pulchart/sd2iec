@@ -40,6 +40,7 @@ uint8_t  fat_delete(path_t *path, cbmdirent_t *dent);
 uint8_t  fat_name_taken(path_t *path, cbmdirent_t *old, uint8_t *name, uint8_t type);
 uint8_t  fat_chdir(path_t *path, cbmdirent_t *dent);
 void     fat_mkdir(path_t *path, uint8_t *dirname);
+uint8_t fat_in_use(path_t *path, uint8_t *name);
 void     fat_open_read(path_t *path, cbmdirent_t *filename, buffer_t *buf, uint8_t modify);
 void     fat_open_write(path_t *path, cbmdirent_t *filename, uint8_t type, buffer_t *buf, uint8_t append);
 uint8_t  fat_getdirlabel(path_t *path, uint8_t *label);

@@ -846,6 +846,86 @@ static uint8_t parse_bool(void) {
   }
 }
 
+#define SCRATCH_FILES   0xff
+#define SCRATCH_SKIPPED 0xfe    /* the same, and one was open for writing */
+
+/* Set the lock flag of all files of the list at str to attr, or delete them */
+/* with SCRATCH_FILES                                                        */
+static void for_each_file(uint8_t *str, uint8_t attr) {
+  cbmdirent_t dent;
+  int8_t  res;
+  uint8_t count,cnt;
+  uint8_t *filename,*tmp,*name;
+  path_t  path;
+
+  clean_cmdbuffer();
+
+  filename = ustr1tok(str,',',&tmp);
+
+  set_dirty_led(1);
+  count = 0;
+  /* Loop over all file names */
+  while (filename != NULL) {
+    if (parse_path(filename, &path, &name, 0))
+      return;
+
+    if (attr < SCRATCH_SKIPPED && name[0] == '$' && name[1] == 0) {
+      set_attrib(&path, NULL, FLAG_RO, attr);
+    } else {
+      if (opendir(&matchdh, &path))
+        return;
+
+      while (1) {
+        res = next_match(&matchdh, name, NULL, NULL, FLAG_HIDDEN, &dent);
+        if (res < 0)
+          break;
+        if (res > 0)
+          return;
+
+        /* Skip directories */
+        if ((dent.typeflags & TYPE_MASK) == TYPE_DIR)
+          continue;
+
+        if (attr >= SCRATCH_SKIPPED) {
+          cnt = file_delete(&path, &dent);
+          if (cnt != 255)
+            count += cnt;
+          else if (current_error == ERROR_WRITE_FILE_OPEN)
+            attr = SCRATCH_SKIPPED;
+          else
+            return;
+        } else {
+          set_attrib(&path, &dent, FLAG_RO, attr);
+          if (current_error != ERROR_OK)
+            return;
+        }
+      }
+    }
+
+    if (attr < SCRATCH_SKIPPED && current_error != ERROR_OK)
+      return;
+
+    filename = ustr1tok(NULL,',',&tmp);
+  }
+
+  if (attr == SCRATCH_FILES)
+    set_error_ts(ERROR_SCRATCHED,count,0);
+  else if (attr == SCRATCH_SKIPPED)
+    set_error(ERROR_WRITE_FILE_OPEN);
+}
+
+/* Split the command at the first =, returns what follows it. Without */
+/* one it sets the error and returns NULL.                        */
+static uint8_t *split_command(void) {
+  uint8_t *str = ustrchr(command_buffer, '=');
+
+  if (str == NULL)
+    set_error(ERROR_SYNTAX_UNKNOWN);
+  else
+    *str++ = 0;
+  return str;
+}
+
 /* ------------------------------------------------------------------------- */
 /*  Command handlers                                                         */
 /* ------------------------------------------------------------------------- */
@@ -946,6 +1026,8 @@ static void parse_rmdir(void) {
   part = parse_partition(&str);
   if (*str != ':') {
     set_error(ERROR_SYNTAX_NONAME);
+  } else if (part >= max_part) {
+    set_error(ERROR_DRIVE_NOT_READY);
   } else {
     path.part = part;
     path.dir  = partition[part].current_dir;
@@ -1098,7 +1180,7 @@ static void parse_block(void) {
 static void parse_copy(void) {
   path_t srcpath,dstpath;
   uint8_t *srcname,*dstname,*tmp,*tok,*srcend;
-  uint8_t savedtype;
+  uint8_t savedtype, recordlen;
   int8_t res;
   buffer_t *srcbuf,*dstbuf;
   cbmdirent_t dent;
@@ -1135,12 +1217,9 @@ static void parse_copy(void) {
 #endif
 
   /* Find the = */
-  srcname = ustrchr(command_buffer,'=');
-  if (srcname == NULL) {
-    set_error(ERROR_SYNTAX_UNKNOWN);
+  srcname = split_command();
+  if (srcname == NULL)
     return;
-  }
-  *srcname++ = 0;
 
 #ifdef CONFIG_CVT
   /* The streams of two CVTs can't be joined */
@@ -1208,6 +1287,7 @@ static void parse_copy(void) {
     return;
 
   savedtype = 0;
+  recordlen = 0;
   srcname = ustr1tok(srcname,',',&tmp);
   while (srcname != NULL) {
     /* Parse the source path */
@@ -1231,8 +1311,20 @@ static void parse_copy(void) {
         goto cleanup;
       }
       open_rel(&srcpath, &dent, srcbuf, 0, 1);
+      if (current_error != 0)
+        goto cleanup;
+      if (savedtype != 0 && recordlen != srcbuf->recordlen) {
+        set_error(ERROR_RECORD_MISSING);
+        goto cleanup;
+      }
+      /* The records are copied like any other data */
+      recordlen = srcbuf->recordlen;
+      srcbuf->recordlen = 0;
+      srcbuf->random = 1;       /* no CR for an empty file */
+      srcbuf->seek(srcbuf, 0, 0);
+      srcbuf->position = 2;     /* seek moved it back to lastused */
     } else {
-      if (savedtype != 0 && savedtype == TYPE_REL) {
+      if (savedtype == TYPE_REL) {
         set_error(ERROR_FILE_TYPE_MISMATCH);
         goto cleanup;
       }
@@ -1262,10 +1354,13 @@ static void parse_copy(void) {
 #endif
       memset(&dent, 0, sizeof(dent));
       ustrncpy(dent.name, dstname, CBM_NAME_LENGTH);
-      if (savedtype == TYPE_REL)
-        open_rel(&dstpath, &dent, dstbuf, srcbuf->recordlen, 1);
-      else
-        open_write(&dstpath, &dent, savedtype, dstbuf, 0);
+      if (savedtype == TYPE_REL && partition[dstpath.part].fop != &fatops) {
+        set_error(ERROR_SYNTAX_UNABLE);
+        goto cleanup;
+      }
+      dstbuf->recordlen = recordlen;
+      open_write(&dstpath, &dent, savedtype, dstbuf, 0);
+      dstbuf->recordlen = 0;
 
       if (current_error != 0) {
         goto cleanup;
@@ -1289,16 +1384,10 @@ static void parse_copy(void) {
     while (1) {
       uint8_t tocopy;
 
-      if (savedtype == TYPE_REL)
-        tocopy = srcbuf->recordlen;
-      else
-        tocopy = 256-dstbuf->position;
+      tocopy = 256-dstbuf->position;
 
       if (tocopy > (srcbuf->lastused - srcbuf->position+1))
         tocopy = srcbuf->lastused - srcbuf->position + 1;
-
-      if (tocopy > 256-dstbuf->position)
-        tocopy = 256-dstbuf->position;
 
       memcpy(dstbuf->data + dstbuf->position,
              srcbuf->data + srcbuf->position,
@@ -1313,11 +1402,11 @@ static void parse_copy(void) {
         break;
 
       /* Refill the buffers if required */
-      if (srcbuf->recordlen || srcbuf->position++ == srcbuf->lastused)
+      if (srcbuf->position++ == srcbuf->lastused)
         if (srcbuf->refill(srcbuf))
           goto cleanup;
 
-      if (dstbuf->recordlen || dstbuf->position == 0)
+      if (dstbuf->position == 0)
         if (dstbuf->refill(dstbuf))
           goto cleanup;
     }
@@ -1483,52 +1572,29 @@ static void parse_direct(void) {
     break;
 
   case 'R':
-    /* Read sector */
-    if (buf->pvt.buffer.size < 2) { // FIXME: Assumes 512-byte sectors
-      set_error(ERROR_BUFFER_TOO_SMALL);
-      return;
-    }
-    res = disk_read(drive, buf->data, sector, 1);
-    switch (res) {
-    case RES_OK:
-      return;
-
-    case RES_ERROR:
-      set_error(ERROR_READ_NOHEADER); // Any random READ ERROR
-      return;
-
-    case RES_PARERR:
-    case RES_NOTRDY:
-    default:
-      set_error_ts(ERROR_DRIVE_NOT_READY,res,0);
-      return;
-    }
-
   case 'W':
-    /* Write sector */
+    /* Read or write sector */
     if (buf->pvt.buffer.size < 2) { // FIXME: Assumes 512-byte sectors
       set_error(ERROR_BUFFER_TOO_SMALL);
       return;
     }
-    res = disk_write(drive, buf->data, sector, 1);
-    switch(res) {
-    case RES_OK:
-      return;
 
-    case RES_WRPRT:
-      set_error(ERROR_WRITE_PROTECT);
-      return;
-
-    case RES_ERROR:
-      set_error(ERROR_WRITE_VERIFY);
-      return;
-
-    case RES_NOTRDY:
-    case RES_PARERR:
-    default:
-      set_error_ts(ERROR_DRIVE_NOT_READY,res,0);
-      return;
+    uint8_t error;
+    if (command_buffer[1] == 'R') {
+      res   = disk_read(drive, buf->data, sector, 1);
+      error = ERROR_READ_NOHEADER; // Any random READ ERROR
+    } else {
+      res   = disk_write(drive, buf->data, sector, 1);
+      error = ERROR_WRITE_VERIFY;
     }
+
+    if (res == RES_WRPRT)
+      set_error(ERROR_WRITE_PROTECT);
+    else if (res == RES_ERROR)
+      set_error(error);
+    else if (res != RES_OK)
+      set_error_ts(ERROR_DRIVE_NOT_READY,res,0);
+    break;
 
   default:
     set_error(ERROR_SYNTAX_UNABLE);
@@ -2251,6 +2317,22 @@ static uint8_t detect_loader(void) {
   return loader;
 }
 
+/* Change the device address (M-W and U0) */
+static void change_address(uint8_t address) {
+#ifdef CONFIG_MULTIDRIVE
+  if (md_active) {
+    /* only the addressed device, until the next restart */
+    if (md_set_address(address)) {
+      set_error(ERROR_SYNTAX_UNKNOWN);
+      return;
+    }
+  } else
+#endif
+    device_address = address;
+
+  display_address(address);
+}
+
 static void handle_memwrite(void) {
   uint16_t address;
   uint8_t  i, length;
@@ -2263,18 +2345,7 @@ static void handle_memwrite(void) {
 
   if (address == 119) {
     /* Change device address, 1541 style */
-#ifdef CONFIG_MULTIDRIVE
-    if (md_active) {
-      /* only the addressed device, until the next restart */
-      if (md_set_address(command_buffer[6] & 0x1f))
-        set_error(ERROR_SYNTAX_UNKNOWN);
-      else
-        display_address(command_buffer[6] & 0x1f);
-      return;
-    }
-#endif
-    device_address = command_buffer[6] & 0x1f;
-    display_address(device_address);
+    change_address(command_buffer[6] & 0x1f);
     return;
   }
 
@@ -2561,22 +2632,22 @@ static void parse_rename(void) {
   clean_cmdbuffer();
 
   /* Find the boundary between the names */
-  oldname = ustrchr(command_buffer,'=');
-  if (oldname == NULL) {
-    set_error(ERROR_SYNTAX_UNKNOWN);
+  oldname = split_command();
+  if (oldname == NULL)
     return;
-  }
-  *oldname++ = 0;
 
   /* Parse both names */
   if (parse_path(command_buffer+1, &newpath, &newname, 0))
     return;
 
-  if (parse_path(oldname, &oldpath, &oldname, 0))
+  /* An old name without a path is in the same directory as the new one */
+  oldpath = newpath;
+  if (ustrchr(oldname, ':') && parse_path(oldname, &oldpath, &oldname, 0))
     return;
 
   /* Rename can't move files across directories */
-  if (memcmp(&oldpath.dir, &newpath.dir, sizeof(newpath.dir))) {
+  if (oldpath.part == newpath.part &&
+      memcmp(&oldpath.dir, &newpath.dir, sizeof(newpath.dir))) {
     set_error(ERROR_FILE_NOT_FOUND);
     return;
   }
@@ -2595,13 +2666,14 @@ static void parse_rename(void) {
     return;
   }
 
-  /* Check if the new name already exists, FAT finds the old file if only the case changes */
-  if (partition[newpath.part].fop != &fatops ||
+  /* Check if the new name already exists, FAT finds the old file if only the case changes. */
+  /* The file stays on the drive or partition of the old name.                            */
+  if (partition[oldpath.part].fop != &fatops ||
 #ifdef CONFIG_XE5
       file_extension_mode == 5 ||
 #endif
       !names_differ_in_case(oldname, newname)) {
-    res = first_match(&newpath, newname, FLAG_HIDDEN, &dent);
+    res = first_match(&oldpath, newname, FLAG_HIDDEN, &dent);
     if (res == 0) {
       set_error(ERROR_FILE_EXISTS);
       return;
@@ -2649,49 +2721,7 @@ static void change_attrib(uint8_t *in, uint8_t mask, uint8_t attr, uint8_t toggl
 /* Set (FLAG_RO) or clear (0) the read-only flag of all files in a comma */
 /* separated list of patterns, a "$" locks resp. unlocks the image.      */
 static void change_lock(uint8_t attr) {
-  cbmdirent_t dent;
-  int8_t  res;
-  uint8_t *filename,*tmp,*name;
-  path_t  path;
-
-  clean_cmdbuffer();
-
-  filename = ustr1tok(command_buffer+2,',',&tmp);
-
-  set_dirty_led(1);
-  /* Loop over all file names */
-  while (filename != NULL) {
-    if (parse_path(filename, &path, &name, 0))
-      return;
-
-    if (name[0] == '$' && name[1] == 0) {
-      set_attrib(&path, NULL, FLAG_RO, attr);
-    } else {
-      if (opendir(&matchdh, &path))
-        return;
-
-      while (1) {
-        res = next_match(&matchdh, name, NULL, NULL, FLAG_HIDDEN, &dent);
-        if (res < 0)
-          break;
-        if (res > 0)
-          return;
-
-        /* Skip directories */
-        if ((dent.typeflags & TYPE_MASK) == TYPE_DIR)
-          continue;
-
-        set_attrib(&path, &dent, FLAG_RO, attr);
-        if (current_error != ERROR_OK)
-          return;
-      }
-    }
-
-    if (current_error != ERROR_OK)
-      return;
-
-    filename = ustr1tok(NULL,',',&tmp);
-  }
+  for_each_file(command_buffer+2, attr);
 }
 
 static void parse_attr(void) {
@@ -2866,47 +2896,7 @@ static void parse_ecommand(void) {
 /*  S - Scratch  */
 /* ------------- */
 static void parse_scratch(void) {
-  cbmdirent_t dent;
-  int8_t  res;
-  uint8_t count,cnt;
-  uint8_t *filename,*tmp,*name;
-  path_t  path;
-
-  clean_cmdbuffer();
-
-  filename = ustr1tok(command_buffer+1,',',&tmp);
-
-  set_dirty_led(1);
-  count = 0;
-  /* Loop over all file names */
-  while (filename != NULL) {
-    if (parse_path(filename, &path, &name, 0))
-      return;
-
-    if (opendir(&matchdh, &path))
-      return;
-
-    while (1) {
-      res = next_match(&matchdh, name, NULL, NULL, FLAG_HIDDEN, &dent);
-      if (res < 0)
-        break;
-      if (res > 0)
-        return;
-
-      /* Skip directories */
-      if ((dent.typeflags & TYPE_MASK) == TYPE_DIR)
-        continue;
-      cnt = file_delete(&path, &dent);
-      if (cnt != 255)
-        count += cnt;
-      else
-        return;
-    }
-
-    filename = ustr1tok(NULL,',',&tmp);
-  }
-
-  set_error_ts(ERROR_SCRATCHED,count,0);
+  for_each_file(command_buffer+1, SCRATCH_FILES);
 }
 
 
@@ -2948,17 +2938,8 @@ static void parse_timeread(void) {
     break;
 
   case 'B': /* BCD format */
-    buffers[ERRORBUFFER_IDX].lastused = 8;
-    *ptr++ = time.tm_wday;
-    *ptr++ = int2bcd(time.tm_year % 100);
-    *ptr++ = int2bcd(time.tm_mon+1);
-    *ptr++ = int2bcd(time.tm_mday);
-    *ptr++ = int2bcd(hour);
-    *ptr++ = int2bcd(time.tm_min);
-    *ptr++ = int2bcd(time.tm_sec);
-    *ptr++ = (time.tm_hour >= 12);
-    *ptr   = 13;
-    break;
+    time.tm_year %= 100;
+    /* fall through */
 
   case 'D': /* Decimal format */
     buffers[ERRORBUFFER_IDX].lastused = 8;
@@ -2969,8 +2950,11 @@ static void parse_timeread(void) {
     *ptr++ = hour;
     *ptr++ = time.tm_min;
     *ptr++ = time.tm_sec;
-    *ptr++ = (time.tm_hour >= 12);
-    *ptr   = 13;
+    *ptr   = (time.tm_hour >= 12);
+    error_buffer[8] = 13;
+    if (command_buffer[3] == 'B')
+      while (--ptr != error_buffer)
+        *ptr = int2bcd(*ptr);
     break;
 
   case 'I': /* ISO 8601 format plus DOW */
@@ -3054,29 +3038,14 @@ static void parse_timewrite(void) {
     break;
 
   case 'B': /* BCD format */
-    if (command_length < 12) {
-      set_error(ERROR_SYNTAX_UNABLE);
-      return;
-    }
-    time.tm_wday = command_buffer[4];
-    time.tm_year = bcd2int(command_buffer[5]);
-    time.tm_mon  = bcd2int(command_buffer[6]);
-    time.tm_mday = bcd2int(command_buffer[7]);
-    time.tm_hour = bcd2int(command_buffer[8]);
-    /* Hour range is 1-12, change 12:xx to 0:xx for easier conversion */
-    if (time.tm_hour == 12)
-      time.tm_hour = 0;
-    time.tm_min  = bcd2int(command_buffer[9]);
-    time.tm_sec  = bcd2int(command_buffer[10]);
-    if (command_buffer[11])
-      time.tm_hour += 12;
-    break;
-
   case 'D': /* Decimal format */
     if (command_length < 12) {
       set_error(ERROR_SYNTAX_UNABLE);
       return;
     }
+    if (command_buffer[3] == 'B')
+      for (i = 5; i < 11; i++)
+        command_buffer[i] = bcd2int(command_buffer[i]);
     time.tm_wday = command_buffer[4];
     time.tm_year = command_buffer[5];
     time.tm_mon  = command_buffer[6];
@@ -3223,18 +3192,7 @@ static void parse_user(void) {
     if ((command_buffer[2] & 0x1f) == 0x1e &&
         command_buffer[3] >= 4 &&
         command_buffer[3] <= 30) {
-#ifdef CONFIG_MULTIDRIVE
-      if (md_active) {
-        /* only the addressed device, until the next restart */
-        if (md_set_address(command_buffer[3]))
-          set_error(ERROR_SYNTAX_UNKNOWN);
-        else
-          display_address(command_buffer[3]);
-        break;
-      }
-#endif
-      device_address = command_buffer[3];
-      display_address(device_address);
+      change_address(command_buffer[3]);
       break;
 #ifdef CONFIG_FAST_SERIAL
     } else if ((command_buffer[2] & 0x1f) == 0x1f) {
@@ -3817,6 +3775,7 @@ void parse_doscommand(void) {
 
   case 'L':
     /* Toggle the read-only flag of a file */
+    clean_cmdbuffer();
     change_attrib(command_buffer+1, FLAG_RO, 0, 1);
     break;
 

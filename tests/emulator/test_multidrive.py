@@ -88,12 +88,16 @@ class Drives(TestCase):
             self.assertEqual(str(error), "device not present")
 
     def test_mounted_image_is_protected(self):
-        """An image another device uses cannot be deleted or renamed."""
+        """An image another device uses cannot be deleted, renamed, formatted or written."""
         dev = self.start({"DRIVES.CFG": config("8:0 = //", "9:0 = //DISK.D64"),
                           "DISK.D64": disk("DISK", TWO=TWO), "FREE.D64": D64()})
         dev.command(8, "S:DISK.D64")
         self.assertIn("DISK.D64", self.card.listing())
         self.assertStatus(dev.command(8, "R:NEW.D64=DISK.D64"), 60)
+        self.assertStatus(dev.command(8, "N:DISK.D64,ID"), 60)
+        dev.open(8, 2, "DISK.D64,P,A")
+        self.assertStatus(dev.status(8), 60)
+        dev.close(8, 2)
         self.assertEqual(dev.load(9, "TWO"), TWO)
         self.assertStatus(dev.command(8, "S:FREE.D64"), 1)
         self.assertNotIn("FREE.D64", self.card.listing())

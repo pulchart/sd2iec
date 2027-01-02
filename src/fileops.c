@@ -1051,7 +1051,17 @@ static uint8_t take_record_select(void) {
 
 previous_file_t *previous_file(void) {
   previous_file_t *file = &previous_files[md_cur];
+  uint8_t name[CBM_NAME_LENGTH + 1];
 
+  /* After a file was written its name on the card is not known yet */
+  if (file->dent.name[0] && partition[file->path.part].fop == &fatops && !file->dent.pvt.fat.realname[0]) {
+    ustrcpy(name, file->dent.name);
+    if (first_match(&file->path, name, FLAG_HIDDEN, &file->dent) != 0) {
+      /* Hidden by its extension or deleted, the open tries the name itself */
+      ustrcpy(file->dent.name, name);
+      set_error(ERROR_OK);
+    }
+  }
   return file->dent.name[0] ? file : NULL;
 }
 
@@ -1231,6 +1241,10 @@ void file_open(uint8_t secondary) {
       mode = OPEN_WRITE;
       if((ptr = ustrchr(ptr, ',')))
         recordlen = *(++ptr);
+      if (recordlen > MAX_RECORDLEN) {
+        set_error(ERROR_SYNTAX_UNABLE);
+        return;
+      }
       i = 2;  // stop the scan
       break;
     }
@@ -1318,8 +1332,8 @@ void file_open(uint8_t secondary) {
      && !openflags      /* with V it is read like any other file, as a CVT */
 #endif
     ) {
-    /* requested type must be REL or DEL */
-    if(filetype != TYPE_REL && filetype != TYPE_DEL) {
+    /* requested type must be REL or DEL, LOAD and SAVE have no records */
+    if((filetype != TYPE_REL && filetype != TYPE_DEL) || secondary <= 1) {
       set_error(ERROR_FILE_TYPE_MISMATCH);
       return;
     }
@@ -1380,6 +1394,16 @@ void file_open(uint8_t secondary) {
           return;
         }
 
+        /* Keep the old file if the new one cannot be stored there, a REL needs a record length */
+        if ((filetype == TYPE_REL && (!recordlen || partition[path.part].fop != &fatops))
+#if defined(CONFIG_CVT) && defined(CONFIG_HAVE_EEPROMFS)
+            || (filetype == TYPE_CVT && path.part == eefs_partition)
+#endif
+           ) {
+          set_error(ERROR_SYNTAX_UNABLE);
+          return;
+        }
+
         /* The old file, dent becomes the new one */
         cbmdirent_t dentcopy = dent;
 
@@ -1388,6 +1412,7 @@ void file_open(uint8_t secondary) {
            memset(&dent, 0, sizeof(dent));
            ustrncpy(dent.name, fname, CBM_NAME_LENGTH);
         }
+        dent.pvt.fat.realname[0] = 0;   /* the new file can have another one */
 
         /* Delete the old file, but only if the new one can be created */
         if (partition[path.part].fop == &fatops &&
@@ -1429,6 +1454,12 @@ void file_open(uint8_t secondary) {
     set_error(ERROR_FILE_NOT_FOUND);
     return;
   }
+
+  /* One channel writes to a file. A REL file grows in whole records, several channels may have it. */
+  if (filetype != TYPE_REL &&
+      (((mode == OPEN_APPEND || mode == OPEN_MODIFY) && partition[path.part].fop == &fatops && fat_in_use(&path, dent.pvt.fat.realname)) ||
+       (mode == OPEN_APPEND && partition[path.part].fop == &d64ops && d64_in_use(&path, &dent))))     /* ,M only reads there */
+    return;
 
   /* Grab a buffer */
   buf = alloc_buffer();

@@ -59,9 +59,10 @@ uint8_t eefs_partition;
  * to a 0xa0-padded file name.
  */
 static void repad_filename(uint8_t *name) {
-  uint8_t len = ustrlen(name);
+  uint8_t len = ustrlen(name);          /* a longer name is cut */
 
-  memset(name + len, 0xa0, CBM_NAME_LENGTH - len);
+  while (len < CBM_NAME_LENGTH)
+    name[len++] = 0xa0;
 }
 
 /**
@@ -249,6 +250,28 @@ static void eefs_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8
   buf->refill(buf);
 }
 
+/* A file that is being written, fh is its entry or NULL for any */
+static buffer_t *find_writer(eefs_fh_t *fh) {
+  for (buffer_t *buf = buffers; buf < buffers + CONFIG_BUFFER_COUNT; buf++)
+    if (buf->allocated && buf->refill == eefs_refill_write &&
+        (fh == NULL || buf->pvt.eefh.entry == fh->entry))
+      return buf;
+
+  return NULL;
+}
+
+/* Sets error 60 and returns 1 if the file is open for writing: a second one */
+/* would write to the same place, and the entry must not go to another file. */
+static uint8_t eefs_in_use(cbmdirent_t *dent) {
+  eefs_fh_t fh;
+
+  if (eepromfs_open(dent->name, &fh, EEFS_MODE_READ) != EEFS_ERROR_OK || find_writer(&fh) == NULL)
+    return 0;
+
+  set_error(ERROR_WRITE_FILE_OPEN);
+  return 1;
+}
+
 static void eefs_open_write(path_t *path, cbmdirent_t *dent, uint8_t type,
                             buffer_t *buf, uint8_t append) {
   (void)path;
@@ -267,6 +290,8 @@ static void eefs_open_write(path_t *path, cbmdirent_t *dent, uint8_t type,
   repad_filename(dent->name);
 
   if (append) {
+    if (eefs_in_use(dent))
+      return;
     res = eepromfs_open(dent->name, &buf->pvt.eefh, EEFS_MODE_APPEND);
   } else {
     res = eepromfs_open(dent->name, &buf->pvt.eefh, EEFS_MODE_WRITE);
@@ -301,9 +326,13 @@ static uint8_t eefs_delete(path_t *path, cbmdirent_t *dent) {
 
   eefs_error_t res;
 
+  repad_filename(dent->name);
+
+  if (eefs_in_use(dent))
+    return 255;
+
   set_dirty_led(1);
 
-  repad_filename(dent->name);
   res = eepromfs_delete(dent->name);
   translate_error(res);
 
@@ -368,6 +397,11 @@ static void eefs_format(path_t *path, uint8_t *name, uint8_t *id) {
   (void)path;
   (void)name;
   (void)id;
+
+  /* a file that is being written would continue in the next one */
+  buffer_t *buf;
+  while ((buf = find_writer(NULL)) != NULL)
+    free_buffer(buf);
 
   eepromfs_format();
 }

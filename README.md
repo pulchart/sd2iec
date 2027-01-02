@@ -81,7 +81,7 @@ Sent on the command channel, for example `OPEN15,8,15,"N:TEST,01":CLOSE15`, or `
 | `N:name,id` | Formats the mounted image. A name with `*`, `?`, `=` or `"` returns `30,SYNTAX ERROR`. In a DNP image only in its root directory, otherwise ignored. An id followed by `+` or `-` turns fast format on or off for this command, see `XN+`.<br>Without a mounted image and without an existing file of that name, a name with the extension `.D64`, `.D41`, `.D67`, `.D71`, `.D80`, `.D81` or `.D82` creates an image of that type (`.D41` is a D64), the label is the name without the extension, the id is required, a missing or wrong one returns `30,SYNTAX ERROR`. An existing file is formatted like a mounted image.<br>A name without a known extension gets `.D64`, an existing file of that name is not formatted and the command ends with `63,FILE EXISTS`.<br>Paths work: `N//SUBDIR:D64TEST.D64,XX` creates the image in `/SUBDIR`.<br>On the EEPROM file system `N` formats it, name and id are ignored. |
 | `N:name.dnp,nnn` | Creates an empty DNP image with nnn tracks, 001 to 255, `N:TEST.DNP,100`. An existing file ends the command with `63,FILE EXISTS`. The image is not formatted, mount it and use `N` again. |
 | `S:name,name` | Scratch. Wildcards work, directories are skipped. The number of names is limited by the command length only, 100 to 120 characters. |
-| `R:new=old` | Rename, as on CMD drives, the error for an invalid character may differ. A name that FAT cannot store turns a file with a type extension into an x00 file, a plain file or a directory returns `33,SYNTAX ERROR`. `XE5` escapes the name. An x00 file stays one. On FAT the case of a name can be changed. |
+| `R:new=old` | Rename, as on CMD drives, the error for an invalid character may differ. `R/SUB/:new=old` renames in `SUB`, the path counts for both names. A name that FAT cannot store turns a file with a type extension into an x00 file, a plain file or a directory returns `33,SYNTAX ERROR`. `XE5` escapes the name. An x00 file stays one. On FAT the case of a name can be changed. |
 | `C:target=source,source` | Copy, CMD syntax `C[partition][path]:target=[[partition][path]:]source[,...]`.<br>Several sources are appended to one target. Every source is relative to the current directory. Wildcards work, only the first match is copied. All sources are checked before the target is created.<br>REL files work but are little tested, REL and non-REL files cannot be mixed in one append.<br>With `CONFIG_CVT`, `CCVT[partition][path]:target=source` copies a file as a CVT, the source is read and the target written as with `,V`. A 1541 only looks at the `C` and copies normally. A VLIR record selected with `P` on channel 15 makes a normal copy copy only that record of the first source, `CCVT` drops the selection.<br>From FAT to FAT the copy goes through all free buffers at once in whole sectors of the card, much faster than 254 bytes at a time. `CONFIG_NO_FAST_COPY` leaves that out. |
 | `A:R=foo`, `A:H=foo`, `A:=foo` | Set the attributes of a file and remove all others: `A:=foo` none, `A:R=foo` read-only, `A:H=foo` hidden, `A:RH=foo` both.<br>Works on FAT and in Dxx images. In Dxx images hidden counts only with `XH+`, without it setting hidden returns `31,SYNTAX ERROR`. Not on the EEPROM file system. |
 | `L:foo`, `EL:foo`, `EU:foo` | Read-only flag, a locked file cannot be scratched or overwritten.<br>`L:foo` toggles it on the first match, `EL:foo` sets it and `EU:foo` clears it on all matches. `XL` and `XU` are the same as `EL` and `EU`. Several names separated by commas, directories are skipped.<br>`EL:$` locks a mounted Dxx image, `EU:$` unlocks it. Writing to a locked image returns `26,WRITE PROTECT ON`. The lock is the DOS version byte of the root header, 1 to 63 counts as locked. `N` never creates a locked image. |
@@ -306,7 +306,7 @@ Every update needs the programmer. avrdude erases the whole chip.
 
 ```
 avrdude -c usbasp -P usb -p m1284p \
-  -U flash:w:dist/sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin:r \
+  -U flash:w:dist/sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin:r \
   -U efuse:w:0xFD:m \
   -U hfuse:w:0xD2:m \
   -U lfuse:w:0xE7:m
@@ -316,7 +316,7 @@ Fuses already set, firmware only:
 
 ```
 avrdude -c usbasp -P usb -p m1284p \
-  -U flash:w:dist/sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin:r
+  -U flash:w:dist/sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin:r
 ```
 
 ### With bootloader
@@ -350,7 +350,7 @@ To write the firmware with the programmer, write both in one command. The progra
 ```
 avrdude -c usbasp -P usb -p m1284p \
   -U flash:w:dist/sd2iec-bootloader-1.0-m1284p-larsp.hex:i \
-  -U flash:w:dist/sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin:r
+  -U flash:w:dist/sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin:r
 ```
 
 ## Build
@@ -367,7 +367,7 @@ The binary is `obj-m1284p-larsp-oled/sd2iec.bin`. The bootloader, as `obj-m1284p
 make CONFIG=configs/config-larsp-oled bootloader
 ```
 
-All configs, into `dist/` as `sd2iec-<version>-<mcu>-<config>.bin`, for example `sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin`:
+All configs, into `dist/` as `sd2iec-<version>-<mcu>-<config>.bin`, for example `sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin`:
 
 ```
 make dist
@@ -383,7 +383,7 @@ This builds the bootloaders too, as `sd2iec-bootloader-<version>-<mcu>-<board>.h
 
 ## Version
 
-The version format is `<major>.<build>[.<revision>]-JPU[+LCD|+OLED]`, for example `1.208.3-JPU`, `1.208.3-JPU+LCD` and `1.208.3-JPU+OLED`.
+The version format is `<major>.<build>[.<revision>]-JPU[+LCD|+OLED]`, for example `1.208.4-JPU`, `1.208.4-JPU+LCD` and `1.208.4-JPU+OLED`.
 
 | Part | Meaning |
 |---|---|
@@ -398,9 +398,9 @@ The bootloader has its own version, for example `1.0`. It is in the file name, a
 
 | Where | Example |
 |---|---|
-| Error channel (`UI`) | `SD2IEC V1.208.3-JPU+OLED` |
-| LCD line 1 | `SD2IEC 1.208.3` |
-| File name | `sd2iec-1.208.3-jpu-m1284p-larsp-oled.bin` |
+| Error channel (`UI`) | `SD2IEC V1.208.4-JPU+OLED` |
+| LCD line 1 | `SD2IEC 1.208.4` |
+| File name | `sd2iec-1.208.4-jpu-m1284p-larsp-oled.bin` |
 
 The version is set in `version.mk`. The boot loader flashes every build.
 

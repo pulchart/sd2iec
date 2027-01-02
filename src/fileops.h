@@ -37,6 +37,9 @@ enum open_modes { OPEN_READ, OPEN_WRITE, OPEN_APPEND, OPEN_MODIFY };
 /* parameter, the callers that know nothing else pass 0 or 1.          */
 #define OPENFLAG_MODIFY (1<<0)
 
+/* The longest record of a REL file fills a block */
+#define MAX_RECORDLEN 254
+
 /* The file system delivers the file as a GEOS CVT stream: Signature */
 /* block, [info block, record block,] data. If the file isn't a CVT  */
 /* already, the signature block is added (see cvt.c).                */

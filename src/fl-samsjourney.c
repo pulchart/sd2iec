@@ -179,6 +179,7 @@ static void scan_directory(void) {
 
   if (opendir(&dh, &path)) {
     send_error();
+    return;
   }
 
   while (1) {
@@ -186,6 +187,7 @@ static void scan_directory(void) {
 
     if (res > 0) {
       send_error();
+      return;
     }
 
     if (res < 0) {

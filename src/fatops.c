@@ -730,6 +730,7 @@ static uint8_t fat_file_read(buffer_t *buf) {
   res = f_read(&buf->pvt.fat.fh, buf->data+2, (buf->recordlen ? buf->recordlen : 254), &bytesread);
   if (res != FR_OK) {
     parse_error(res,1);
+    f_close(&buf->pvt.fat.fh);  /* keep what was written before a P went back */
     free_buffer(buf);
     return 1;
   }
@@ -904,6 +905,9 @@ uint8_t fat_file_seek(buffer_t *buf, uint32_t position, uint8_t index) {
     buf->data[2]  = (buf->recordlen ? 255:13);
     buf->lastused = 2;
     buf->fptr     = position;
+    buf->sendeoi  = 1;
+    /* nothing follows, a REL file seeks again for every record */
+    f_lseek(&buf->pvt.fat.fh, f_size(&buf->pvt.fat.fh));
     set_error(ERROR_RECORD_MISSING);
   }
 
@@ -920,6 +924,8 @@ uint8_t fat_file_seek(buffer_t *buf, uint32_t position, uint8_t index) {
  *
  */
 static uint8_t fat_file_sync(buffer_t *buf) {
+  if (!buf->recordlen)          /* a copy reads all records as one file */
+    return fat_file_read(buf);
   return fat_file_seek(buf,buf->fptr + buf->recordlen,0);
 }
 
@@ -1379,12 +1385,13 @@ FRESULT create_file(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
       buf->pvt.fat.headersize = 1;
     }
     res = f_write(&buf->pvt.fat.fh, ops_scratch, buf->pvt.fat.headersize, &byteswritten);
-    if (res != FR_OK || byteswritten != buf->pvt.fat.headersize) {
-      return res;
-    }
+
+    /* the name of an x00 file must be on the card to find the open file */
+    if (res == FR_OK)
+      res = f_sync(&buf->pvt.fat.fh);
   }
 
-  return FR_OK;
+  return res;
 }
 
 /**
@@ -1413,7 +1420,7 @@ void fat_open_write(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
       res = f_lseek(&buf->pvt.fat.fh, f_size(&buf->pvt.fat.fh));
     buf->fptr = f_size(&buf->pvt.fat.fh) - buf->pvt.fat.headersize;
   } else
-    res = create_file(path, dent, type, buf, 0);
+    res = create_file(path, dent, type, buf, buf->recordlen);   /* set only for a copy of a REL file */
 
   if (res != FR_OK) {
     parse_error(res,0);
@@ -1463,11 +1470,12 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
 
   if(!mode) {
     res = create_file(path, dent, TYPE_REL, buf, length);
-    bytesread = 1;
     ops_scratch[0] = length;
   } else {
     partition[path->part].fatfs->cdir = path->dir.fat;
     res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_WRITE | FA_READ | FA_OPEN_EXISTING);
+    if (res == FR_DENIED || res == FR_WRITE_PROTECTED)  /* locked, it can be read */
+      res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_READ | FA_OPEN_EXISTING);
     if (res == FR_OK) {
       if (dent->opstype == OPSTYPE_FAT_X00) {
         res = f_lseek(&buf->pvt.fat.fh, P00_RECORDLEN_OFFSET);
@@ -1475,12 +1483,18 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
       if(res == FR_OK)
         /* read record length */
         res = f_read(&buf->pvt.fat.fh, ops_scratch, 1, &bytesread);
+      if (res == FR_OK && (bytesread != 1 || (uint8_t)(ops_scratch[0] - 1) >= MAX_RECORDLEN)) {
+        /* No record length, this is no REL file */
+        f_close(&buf->pvt.fat.fh);
+        set_error(ERROR_FILE_TYPE_MISMATCH);
+        return;
+      }
       if(!length)
         length = ops_scratch[0];
     }
   }
 
-  if (res != FR_OK || bytesread != 1) {
+  if (res != FR_OK) {
     parse_error(res,0);
     return;
   }
@@ -1488,6 +1502,8 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
   buf->pvt.fat.headersize = (uint8_t)buf->pvt.fat.fh.fptr;
   buf->recordlen  = length;
   mark_write_buffer(buf);
+  if (!(buf->pvt.fat.fh.flag & FA_WRITE))
+    buf->write   = 0;
   buf->read      = 1;
   buf->cleanup   = fat_file_close;
   buf->refill    = fat_file_sync;
@@ -1792,26 +1808,42 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
   return 0;
 }
 
-#ifdef CONFIG_MULTIDRIVE
 /**
- * fat_in_use - check if a file is the mounted image of a drive
+ * fat_in_use - check if a file is open for writing or a mounted image
  * @path: path of the file
- * @dent: directory entry of the file
+ * @name: its name on the card
  *
- * Several drives can share a FAT volume, so one of them can reach the
- * image another one has mounted. Returns 1 and sets error 60 for such a
- * file, which must not be deleted or renamed, 0 otherwise. The files of
- * LP devices are closed, so they are never in use.
+ * A file that is open for writing remembers the place of its entry. Several
+ * drives can share a FAT volume, so one of them can reach the image another
+ * one has mounted. Returns 1 and sets error 60 for such a file, which must
+ * not be deleted or renamed, 0 otherwise. The files of LP devices are
+ * closed, so they are never in use.
  */
-static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
+uint8_t fat_in_use(path_t *path, uint8_t *name) {
   uint8_t i;
+  FATFS *fs  = partition[path->part].fatfs;
+  FIL   *fil = &partition[path->part].imagehandle;      /* unused, this is fatops */
 
 #ifdef CONFIG_MD_LP
   lp_close_all();               // opened again when more data arrives
 #endif
 
+  fs->cdir = path->dir.fat;
+  if (f_open(fs, fil, name, FA_OPEN_EXISTING | FA_READ) != FR_OK)
+    return 0;
+
+  for (i = 0; i < CONFIG_BUFFER_COUNT; i++) {
+    FIL *fh = &buffers[i].pvt.fat.fh;
+
+    if (buffers[i].allocated && buffers[i].cleanup == fat_file_close &&
+        (fh->flag & FA_WRITE) && fh->obj.fs == fs &&
+        fh->dir_sect == fil->dir_sect && fh->dir_ptr == fil->dir_ptr)
+      goto in_use;
+  }
+
+#ifdef CONFIG_MULTIDRIVE
   /* nothing to compare: an empty file has no cluster */
-  if (dent->pvt.fat.cluster == 0)
+  if (fil->obj.sclust == 0)
     return 0;
 
   for (i = 0; i < max_part; i++) {
@@ -1824,17 +1856,17 @@ static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
 #endif
        )
       continue;
-    if (image_fil(i)->obj.fs == partition[path->part].fatfs &&
-        image_fil(i)->obj.sclust == dent->pvt.fat.cluster) {
-      set_error(ERROR_WRITE_FILE_OPEN);
-      return 1;
-    }
+    if (image_fil(i)->obj.fs == fs &&
+        image_fil(i)->obj.sclust == fil->obj.sclust)
+      goto in_use;
   }
-  return 0;
-}
-#else
-#  define fat_in_use(path, dent) 0
 #endif
+  return 0;
+
+in_use:
+  set_error(ERROR_WRITE_FILE_OPEN);
+  return 1;
+}
 
 /**
  * fat_delete - Delete a file/directory on FAT
@@ -1847,7 +1879,7 @@ static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
 uint8_t fat_delete(path_t *path, cbmdirent_t *dent) {
   FRESULT res;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return 255;
 
   set_dirty_led(1);
@@ -1856,6 +1888,8 @@ uint8_t fat_delete(path_t *path, cbmdirent_t *dent) {
   res = f_unlink(partition[path->part].fatfs, dent->pvt.fat.realname);
 
   update_leds();
+  if (res == FR_DENIED)                 /* locked, the next files can be deleted */
+    return 0;
 
   parse_error(res,0);
   if (res == FR_OK)
@@ -2126,18 +2160,8 @@ uint8_t fat_getdirlabel(path_t *path, uint8_t *label) {
     }
   }
 
-#ifdef CONFIG_XE5
-  if (*name) {
-    uint8_t len = ustrlen(name);
-
-    if (len > LFN_LEGACY_MAX)
-      len = LFN_LEGACY_MAX;
-    memcpy(label, name, len);
-  }
-#else
-  if (*name)
-    memcpy(label, name, ustrlen(name));
-#endif
+  for (uint8_t i = 0; i < CBM_NAME_LENGTH && *name; i++)
+    *label++ = *name++;
 
   if (res == FR_OK)
     return 0;
@@ -2224,6 +2248,7 @@ static void fat_readwrite_sector(buffer_t *buf, uint8_t part,
   else
     mode = FA_OPEN_ALWAYS   | FA_WRITE;
 
+  partition[part].fatfs->cdir = partition[part].current_dir.fat;
   /* since this is fatops, the imagehandle is currently unused       */
   /* (saves a noticable chunk of stack compared to a local variable) */
   res = f_open(partition[part].fatfs,
@@ -2334,7 +2359,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   exttype_t exttype;
   uint8_t newlen;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return;
 
   part->fatfs->cdir = path->dir.fat;
@@ -2993,7 +3018,7 @@ static uint8_t check_free(uint8_t part, uint32_t need) {
   FRESULT res;
   DWORD have;
 
-  need = need / (512 * partition[part].fatfs->csize) + 1;
+  need = need / (512UL * partition[part].fatfs->csize) + 1;
 
   res = l_getfree(partition[part].fatfs, &have, need);
   if (res != FR_OK) {
@@ -3081,6 +3106,8 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
 #endif
     pet2asc(ops_scratch);
 
+  if (fat_in_use(path, ops_scratch))
+    return;
   res = f_open(part->fatfs,
                &part->imagehandle,
                ops_scratch, FA_OPEN_EXISTING|FA_READ|FA_WRITE);
@@ -3230,7 +3257,7 @@ static void fat_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype) {
   uint8_t *x00ext;
   FRESULT  res;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return;
 
 #ifdef CONFIG_CVT
@@ -3342,7 +3369,7 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   FRESULT res;
   uint8_t *x00ext = NULL;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return;
 
   if (newname == NULL) {

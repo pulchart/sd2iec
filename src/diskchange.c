@@ -119,13 +119,10 @@ static bool mount_line_here(void) {
     uint8_t* str = buffer_start;
 
     res = f_lseek(&swaplist, curpos);
+    if (res == FR_OK)
+      res = f_read(&swaplist, str, MAX_LINE_LEN, &bytesread);
     if (res != FR_OK) {
-      parse_error(res, 1);
-      return false;
-    }
-
-    res = f_read(&swaplist, str, MAX_LINE_LEN, &bytesread);
-    if (res != FR_OK) {
+      free_buffer(readbuf);
       parse_error(res, 1);
       return false;
     }
@@ -135,6 +132,11 @@ static bool mount_line_here(void) {
       str[bytesread] = 0;
 
     if (bytesread == 0) {
+      if (effective_line == 0) {
+        /* the list has no entry */
+        free_buffer(readbuf);
+        return false;
+      }
       if (linenum == 255) {
         /* Last entry requested, found it */
         linenum = effective_line - 1;
@@ -169,8 +171,8 @@ static bool mount_line_here(void) {
 
     strend = str;
 
-    /* Skip line terminator */
-    while (*str == '\r' || *str == '\n') str++;
+    /* Skip line terminator, a zero byte is one too */
+    while (str < buffer_start + bytesread && (*str == '\r' || *str == '\n' || !*str)) str++;
 
     /* check for PETSCII marker */
     if (curpos == 0) {
@@ -190,6 +192,8 @@ static bool mount_line_here(void) {
       memcpy(command_buffer + 1, buffer_start, strend - buffer_start + 1);
     }
   }
+
+  free_buffer(readbuf);
 
   olderror = current_error;
   current_error = ERROR_OK;
@@ -335,7 +339,7 @@ static uint8_t create_changelist(path_t *path, uint8_t *filename) {
           /* this is the first image found, create swap list file */
           res = f_open(partition[path->part].fatfs, &fh, filename, FA_WRITE | FA_CREATE_ALWAYS);
           if (res != FR_OK)
-            return 0;
+            break;
 
           found = 1;
         }

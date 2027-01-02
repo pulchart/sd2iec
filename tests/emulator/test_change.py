@@ -184,6 +184,29 @@ class SwapLists(TestCase):
         self.assertEqual(dev.directory(8)[0], "DISK B")
         self.assertNotIn("AUTOSWAP.GEN", self.card.listing())
 
+    def test_swap_list_without_an_image(self):
+        """Lists with only a comment or a missing image change nothing, the drive works after many keys."""
+        for line in b";nothing", b"MISSING.D64":
+            with self.subTest(line):
+                dev = self.start({"AUTOSWAP.LST": line + b"\r\n", "GAME": SHORT})
+                for _ in range(20):
+                    dev.press(NEXT)
+                dev.status(8)
+                self.assertEqual(dev.load(8, "GAME"), SHORT)
+                self.assertStatus(dev.status(8), 0)
+
+    def test_swap_list_with_zero_bytes(self):
+        """A list with zero bytes, as in UTF-16, does not stop the device."""
+        for swap in b";x\r\nA.D64\r\n\0", b";x\r\n\0\0A.D64\r\n", ";x\r\nA.D64\r\n".encode("utf-16"):
+            for first in PREV, NEXT:
+                with self.subTest(swap, first=first):
+                    dev = self.start({"AUTOSWAP.LST": swap, "A.D64": D64("DISK A")})
+                    for button in first, NEXT, NEXT, PREV, PREV:
+                        dev.press(button)
+                    dev.status(8)
+                    if swap[0] == ord(";"):
+                        self.assertEqual(dev.directory(8)[0], "DISK A")
+
     def test_swap_list_of_each_directory(self):
         """CD drops the list, the next button reads the one of the new directory."""
         swap = b"SIDE1.D64\r\nSIDE2.D64\r\n"

@@ -152,8 +152,11 @@ uint8_t parse_partition(uint8_t **buf) {
 
 #ifdef CONFIG_HAVE_EEPROMFS
   /* special case: recognize "!:" as alias for the eefs partition */
-  if (eefs_partition != 255 && (*buf)[0] == '!' && (*buf)[1] == ':') {
-    (*buf) += 2;
+  uint8_t *name = *buf;
+  if (*name == '@')             /* "@!:NAME" replaces a file */
+    name++;
+  if (eefs_partition != 255 && name[0] == '!' && name[1] == ':') {
+    *buf = name + 2;
 #ifdef CONFIG_MULTIDRIVE
     md_drive_given = 1;
 #endif
@@ -404,87 +407,68 @@ uint8_t parse_path(uint8_t *in, path_t *path, uint8_t **name, uint8_t for_cd) {
     path->dir  = partition[part].current_dir;
 
     if (*in != '/') {
-      *name = ustrchr(in, ':');
-      if (*name == NULL)
-        *name = in;
-      else
-        *name += 1;
+      end = ustrchr(in, ':');
+      if (end != NULL)
+        in = end + 1;
+      *name = in;
       return 0;
     }
 
-    while (*in) {
-      switch (*in++) {
+    /* in is at a slash, the colon or the end of the path here */
+    while (*in && *in++ != ':') {
+      switch (*in) {
       case '/':
-        switch (*in) {
-        case '/':
-          /* Double slash -> root */
-          dent.name[0] = 0;
-          if (chdir(path, &dent))
-            return 1;
-          break;
-
-        case 0:
-          /* End of path found, no name */
-          *name = in;
-          return 0;
-
-        case ':':
-          /* End of path found */
-          *name = in+1;
-          return 0;
-
-        default:
-          /* Extract path component and match it */
-          end = in;
-          while (*end && *end != '/' && *end != ':') end++;
-          saved = *end;
-          *end = 0;
-          /* Intermediate path components must be directories, */
-          /* the last one can be an image and thus is exempt.  */
-          if (first_match(path, in,
-                          (for_cd && saved == 0) ? FLAG_HIDDEN
-                                                 : (TYPE_DIR | FLAG_HIDDEN),
-                          &dent)) {
-            /* first_match has set an error already */
-            if (current_error == ERROR_FILE_NOT_FOUND)
-              set_error(ERROR_FILE_NOT_FOUND_39);
-            return 1;
-          }
-
-          if ((dent.typeflags & TYPE_MASK) != TYPE_DIR) {
-            /* Not a directory */
-            /* FIXME: Try to mount as image here so they can be accessed like a directory */
-            /* use the name on FAT, shifted letters in the command hide the extension */
-            uint8_t *file = dent.opstype == OPSTYPE_FAT ? dent.pvt.fat.realname : in;
-            if (for_cd && saved == 0 &&
-                (check_imageext(file) != IMG_UNKNOWN || md_ctr_enterable(file))) {
-              /* no further path components, last one is an image file */
-              *name = in;
-              return 0;
-            } else {
-              set_error(ERROR_FILE_NOT_FOUND_39);
-              return 1;
-            }
-          }
-
-          /* Match found, move path */
-          if (chdir(path, &dent))
-            return 1;
-          *end = saved;
-          in = end;
-          break;
-        }
+        /* Double slash -> root */
+        dent.name[0] = 0;
+        if (chdir(path, &dent))
+          return 1;
         break;
 
       case 0:
-        /* End of path found, no name */
-        *name = in-1;  // -1 to fix the ++ in switch
-        return 0;
-
       case ':':
         /* End of path found */
-        *name = in;
-        return 0;
+        break;
+
+      default:
+        /* Extract path component and match it */
+        end = in;
+        while (*end && *end != '/' && *end != ':') end++;
+        saved = *end;
+        *end = 0;
+        /* Intermediate path components must be directories, */
+        /* the last one can be an image and thus is exempt.  */
+        if (first_match(path, in,
+                        (for_cd && saved == 0) ? FLAG_HIDDEN
+                                               : (TYPE_DIR | FLAG_HIDDEN),
+                        &dent)) {
+          /* first_match has set an error already */
+          if (current_error == ERROR_FILE_NOT_FOUND)
+            set_error(ERROR_FILE_NOT_FOUND_39);
+          return 1;
+        }
+
+        if ((dent.typeflags & TYPE_MASK) != TYPE_DIR) {
+          /* Not a directory */
+          /* FIXME: Try to mount as image here so they can be accessed like a directory */
+          /* use the name on FAT, shifted letters in the command hide the extension */
+          uint8_t *file = dent.opstype == OPSTYPE_FAT ? dent.pvt.fat.realname : in;
+          if (for_cd && saved == 0 &&
+              (check_imageext(file) != IMG_UNKNOWN || md_ctr_enterable(file))) {
+            /* no further path components, last one is an image file */
+            *name = in;
+            return 0;
+          } else {
+            set_error(ERROR_FILE_NOT_FOUND_39);
+            return 1;
+          }
+        }
+
+        /* Match found, move path */
+        if (chdir(path, &dent))
+          return 1;
+        *end = saved;
+        in = end;
+        break;
       }
     }
   } else {
@@ -518,57 +502,49 @@ uint16_t parse_number(uint8_t **str) {
   return res;
 }
 
+/* Parse a number of a date and skip the following char. Returns that char */
+/* or 0xff, which is no delimiter, if the number is larger than max.       */
+static uint8_t parse_field(uint8_t **str, uint8_t *field, uint8_t max) {
+  *field = parse_number(str);
+  uint8_t ch = *(*str)++;
+  return *field > max ? 0xff : ch;
+}
+
 /* Parse a CMD-style date and return a pointer to the following char */
 uint8_t parse_date(date_t *date, uint8_t **str) {
   uint8_t ch;
 
-  date->month = parse_number(str);
-  if (date->month > 12 || *(*str)++ != '/') return 1;
+  if (parse_field(str, &date->month, 12) != '/' ||
+      parse_field(str, &date->day, 31) != '/')
+    return 1;
 
-  date->day = parse_number(str);
-  if (date->day > 31 || *(*str)++ != '/') return 1;
-
-  date->year = parse_number(str);
+  ch = parse_field(str, &date->year, 255);
   /* Y2K */
   if (date->year < 80)
     date->year += 100;
 
+  date->second = 0;
+
   /* Shortcut: Just a date without time */
-  if (!**str || *(*str) == ',') {
+  if (!ch || ch == ',') {
     date->hour = 0;
     date->minute = 0;
-    date->second = 0;
+    (*str)--;
     return 0;
   }
-  if (*(*str)++ != ' ') return 1;
+  if (ch != ' ') return 1;
 
-  date->hour = parse_number(str);
-  ch = *(*str)++;
-  if (date->hour > 23 || (ch != ':' && ch != '.')) return 1;
+  ch = parse_field(str, &date->hour, 23);
+  if (ch != ':' && ch != '.') return 1;
 
-  date->minute = parse_number(str);
-  ch = *(*str)++;
-  if (date->minute > 59) return 1;
-
-  switch (ch) {
-  case ':':
-  case '.':
-    date->second = parse_number(str);
-    if (date->second > 59 || *(*str)++ != ' ') return 1;
-    break;
-
-  case ' ':
-    date->second = 0;
-    break;
-
-  case ',':
-  case 0:
+  ch = parse_field(str, &date->minute, 59);
+  if (ch == ':' || ch == '.') {
+    if (parse_field(str, &date->second, 59) != ' ') return 1;
+  } else if (ch == ',' || ch == 0) {
     /* No AM/PM */
     (*str)--;
-    date->second = 0;
     return 0;
-
-  default:
+  } else if (ch != ' ') {
     return 1;
   }
 

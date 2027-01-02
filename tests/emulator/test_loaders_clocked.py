@@ -287,6 +287,16 @@ class SamsJourney(Clocked):
         self.finish()
         self.assertEqual(self.dev.load(8, "7B"), OTHER[:700])
 
+        self.upload(0x6af4, 0x0400)
+        self.dev.fail_card(100000)
+        self.command(1)
+        self.assertEqual(self.block(), (0xff, b""))         # one error, then it waits for a command
+        self.dev.fail_card(0)
+        self.command(7)
+        self.assertEqual(self.block(), (0xff, b""))
+        self.dev.bus(self.step("p%d" % ATN, us=2000))
+        self.finish(20)
+
         for size in 1, 20, 254, 255:                        # ATN ends it while it saves
             self.upload(0x6af4, 0x0400)
             self.command(3, 0x1a)

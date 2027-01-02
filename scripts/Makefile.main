@@ -410,6 +410,8 @@ $(OBJDIR)/%.elf: $(OBJ)
 # The fast loaders depend on their timing, variables.mk turns these off
 ifeq ($(CONFIG_ARCH),avr)
 $(OBJDIR)/src/fl-%.o $(OBJDIR)/src/fastloader.o $(OBJDIR)/src/iec.o: ARCH_CFLAGS += $(SIZE_OPTS:%=-f%)
+
+$(filter-out $(addprefix %/,$(TIMING_SRC:.c=.o)),$(filter %.o,$(OBJ))): ARCH_CFLAGS += $(SIZE_CFLAGS)
 endif
 
 # Compile: create object files from C source files.

@@ -54,6 +54,16 @@ class Formats(TestCase):
         self.assertEqual(image.sector(39, 1)[:2], bytes([0, 0xff]))
 
     @each(*FORMATS)
+    def test_format_without_an_id(self, kind):
+        """N with only a name clears a {}."""
+        self.enter(kind)
+        self.assertStatus(self.dev.save(8, "ONE", DATA), 0)
+        for command in "N:EMPTY,", "N:EMPTY":
+            self.assertStatus(self.dev.command(8, command), 0)
+            self.assertEqual(self.dev.directory(8), ("EMPTY", {}))
+        self.assertEqual(list(self.image(kind).files()), [])
+
+    @each(*FORMATS)
     def test_full(self, kind):
         """A full {} gives 72, the files in it stay intact."""
         self.enter(kind)
@@ -127,6 +137,21 @@ class Formats(TestCase):
         self.assertStatus(dev.command(8, "U2:2 0 2 3"), 0)
         self.assertEqual(bytes(self.card.image(self.name, kind).sector(2, 3)), block)
         self.assertStatus(dev.command(8, "U1:2 0 200 0"), 66)
+
+    def test_boot_sector(self):
+        """Outside an image U1 and U2 use bootsect.128 of the current directory as track 1, sector 0."""
+        sectors = {"": b"R", "SUB/": b"S", "SUB/DEEP/": b"D"}
+        dev = self.start({name + "bootsect.128": data * 256 for name, data in sectors.items()})
+        dev.open(8, 2, "#")
+        for command, data in ("CD//", b"R"), ("CD:SUB", b"S"), ("CD:DEEP", b"D"), ("CD:_", b"S"):
+            self.assertStatus(dev.command(8, command), 0)
+            self.assertStatus(dev.command(8, "U1:2 0 1 0"), 0)
+            self.assertEqual(dev.read(8, 2, 256), data * 256)
+        self.assertStatus(dev.command(8, "B-P:2 0"), 0)
+        dev.write(8, 2, b"N" * 256)
+        self.assertStatus(dev.command(8, "U2:2 0 1 0"), 0)
+        self.assertEqual(self.card.read("SUB/bootsect.128"), b"N" * 256)
+        self.assertEqual(self.card.read("bootsect.128"), b"R" * 256)
 
     @each((D64, 0xa2), (D67, 0xa2), (D71, 0xa2), (D80, 0x18), (D81, 0x16), (D82, 0x18))
     def test_create(self, kind, position):
@@ -205,6 +230,51 @@ class Formats(TestCase):
         self.assertStatus(self.dev.save(8, "TWO", SHORT), 0)
         self.assertEqual(set(self.image(kind).files()), {"ONE", "TWO"})
 
+    @each(*FORMATS)
+    def test_change_an_open_file(self, kind):
+        """S, @ and ,A leave a file alone that is being written in a {}, the other files are complete."""
+        self.enter(kind)
+        dev = self.dev
+        self.assertStatus(dev.save(8, "ONE", SHORT), 0)
+        dev.open(8, 2, "ONE,P,A")
+        dev.open(8, 3, "NEW,P,W")
+        for channel in 2, 3:
+            dev.write(8, channel, DATA[:600])
+        for name in "ONE", "NEW":
+            self.assertStatus(dev.command(8, "S:" + name), 60)
+            dev.open(8, 4, name + ",P,A")
+            self.assertStatus(dev.status(8), 60)
+            dev.close(8, 4)
+            self.assertStatus(dev.save(8, "@:" + name, SHORT), 60)
+        # M only reads in an image
+        dev.open(8, 4, "ONE,P,M")
+        self.assertStatus(dev.status(8), 0)
+        dev.close(8, 4)
+        self.assertStatus(dev.save(8, "THIRD", DATA[:900]), 0)
+        for channel in 2, 3:
+            dev.write(8, channel, DATA[600:1200])
+            dev.close(8, channel)
+            self.assertStatus(dev.status(8), 0)
+        self.assertEqual(dev.load(8, "ONE"), SHORT + DATA[:1200])
+        self.assertEqual(dev.load(8, "NEW"), DATA[:1200])
+        self.assertEqual(dev.load(8, "THIRD"), DATA[:900])
+        self.assertStatus(dev.command(8, "S:NEW"), 1)
+        self.assertEqual(set(self.image(kind).files()), {"ONE", "THIRD"})
+
+    @each(*FORMATS)
+    def test_format_with_an_open_file(self, kind):
+        """N of a {} closes the open files first, the new disk has only what is saved later."""
+        self.enter(kind)
+        dev = self.dev
+        dev.open(8, 2, "NEW,P,W")
+        dev.write(8, 2, DATA[:600])
+        self.assertStatus(dev.command(8, "N:EMPTY"), 0)
+        self.assertStatus(dev.save(8, "THIRD", DATA[:900]), 0)
+        self.assertFalse(dev.try_write(8, 2, DATA[:600]))
+        dev.close(8, 2)
+        self.assertEqual(dev.load(8, "THIRD"), DATA[:900])
+        self.assertEqual(list(self.image(kind).files()), ["THIRD"])
+
 
 class Create(TestCase):
     """Create disk images on the card with N."""
@@ -271,6 +341,18 @@ class Create(TestCase):
         self.assertEqual(self.card.names(), ["FILLER"])
         self.card.check()
 
+    def test_card_full_big_clusters(self):
+        """The room for the image is checked with clusters of 64 KB too, a full card gives 72."""
+        self.start({})
+        self.power_off()
+        self.card._run("mkfs.fat", "-F12", "-s128", "-n", "CARD", self.card.path)
+        self.card.fill(leave=4)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "N:NEW.D81,ID"), 72)
+        self.assertEqual(self.card.names(), ["FILLER"])
+        self.assertStatus(dev.command(8, "N:NEW.D64,ID"), 0)
+        self.card.image("NEW.D64").check()
+
     @needs("XE5")
     @each(0, 1, 2, 3, 4, 5)
     def test_mode(self, mode):
@@ -310,6 +392,59 @@ class Images(TestCase):
         image = self.card.image("DISK.D64")
         image.check()
         self.assertEqual(list(image.files()), ["TWO"])
+
+    def test_long_names(self):
+        """A new name with more than 16 letters is cut, the rest of the entry stays."""
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" * 4
+        for size in 17, 24, 100:
+            disk = D64()
+            disk.add("ONE", SHORT)
+            with self.subTest(size):
+                dev = self.start({"DISK.D64": disk})
+                dev.command(8, "CD:DISK.D64")
+                before = self.card.image("DISK.D64").sector(18, 1)[:32]
+                self.assertStatus(dev.command(8, "R:%s=ONE" % letters[:size]), 0)
+                after = self.card.image("DISK.D64").sector(18, 1)[:32]
+                self.assertEqual(bytes(after), bytes(before[:5]) + letters[:16].encode() + bytes(before[21:]))
+
+    def test_long_directory_name(self):
+        """MD in a DNP with a name of more than 16 letters does the same as with the first 16."""
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" * 3
+        images = []
+        for size in 16, 17, 24, 70:
+            dev = self.start({})
+            self.assertStatus(dev.command(8, "N:DISK.DNP,003"), 0)
+            self.assertStatus(dev.command(8, "CD:DISK.DNP"), 0)
+            self.assertStatus(dev.command(8, "N:NAME,AB"), 0)
+            self.assertStatus(dev.command(8, "MD:" + letters[:size]), 0)
+            image = self.card.image("DISK.DNP", DNP)
+            image.check()
+            images.append(bytes(image.data))
+        for image in images[1:]:
+            self.assertTrue(image == images[0])
+
+    def test_wrong_block_counters(self):
+        """SAVE gives 72 if the BAM counts free blocks that are not there, no file changes."""
+        data = (DATA * 40)[:356 * 254]
+        disk = D64()
+        disk.add("ONE", data)
+        for track in range(1, 36):
+            if track != 18:
+                counter, bits = disk.bam(track)
+                counter[0] = 5
+                bits[:] = b"\0\0\x10" if track == 17 else bytes(3)
+        dev = self.start({"DISK.D64": disk})
+        dev.command(8, "CD:DISK.D64")
+        self.assertStatus(dev.save(8, "NEW", DATA[:3000]), 72)
+        self.assertEqual(self.card.image("DISK.D64").file("ONE"), data)
+
+    def test_name_of_a_dnp(self):
+        """$=P shows the name of a DNP without the characters that fill it."""
+        dev = self.start({})
+        self.assertStatus(dev.command(8, "N:NATIVE.DNP,001"), 0)
+        self.assertStatus(dev.command(8, "CD:NATIVE.DNP"), 0)
+        self.assertStatus(dev.command(8, "N:NAME,AB"), 0)
+        self.assertIn("NAME", dev.directory(8, "$=P")[1])
 
     def test_path_with_shifted_letters(self):
         """Enter an image by a path with a shifted letter in the extension."""
@@ -402,6 +537,15 @@ class Geos(TestCase):
         dev.save(8, "DOC", SHORT)
         self.assertStatus(dev.command(8, "EC:OTHER,G"), 63)
         self.assertEqual(set(self.card.image("DISK.D64").files()), {"DOC", "OTHER"})
+
+    def test_format_with_an_open_cvt(self):
+        """N closes a file that is being written with ,W,V, which is no CVT yet."""
+        dev = self.start({"DISK.D64": D64()})
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        dev.open(8, 2, "FILE,P,W,V")
+        dev.write(8, 2, DATA[:600])
+        self.assertStatus(dev.command(8, "N:EMPTY,A"), 0)
+        self.assertEqual(dev.directory(8), ("EMPTY", {}))
 
     def test_copy_missing_record(self):
         """Copy one VLIR record, a missing record gives 50."""

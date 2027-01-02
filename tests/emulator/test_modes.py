@@ -182,6 +182,145 @@ class Names(TestCase):
                 self.assertEqual(dev.directory(8)[1], {"REC": shown(file, "L")})
 
     @each(0, 1, 2, 3, 4, 5)
+    def test_load_after_save(self, mode):
+        """LOAD"*" after SAVE gives the saved file in XE{}."""
+        dev = self.mode(mode, {"OTHER": OLD})
+        for name in "FILE", "A/B", "CON", "\xc1b":
+            self.assertStatus(dev.save(8, ":" + name, NEW), 0)
+            self.assertEqual(dev.load(8, "*"), NEW)
+            self.assertEqual(dev.load(8, "*"), NEW)
+            self.assertStatus(dev.status(8), 0)
+
+    @each("XE0", "XE3", "XE4")
+    def test_load_after_save_with_an_extension(self, mode):
+        """LOAD"*" finds FOO.PRG after SAVE also if {} hides the extension."""
+        dev = self.start({"AAA": OLD})
+        dev.command(8, mode)
+        self.assertStatus(dev.save(8, "FOO.PRG", NEW), 0)
+        self.assertEqual(dev.load(8, "*"), NEW)
+
+    @each(0, 1, 2, 3, 4, 5)
+    def test_load_after_scratch(self, mode):
+        """LOAD"*" after the saved file was deleted gives 62 in XE{}, not another file."""
+        dev = self.mode(mode, {"AAA": OLD})
+        self.assertStatus(dev.save(8, "FILE", NEW), 0)
+        self.assertStatus(dev.command(8, "S:FILE"), 1)
+        self.assertIsNone(dev.load(8, "*"))
+        self.assertStatus(dev.status(8), 62)
+
+    def test_load_after_replace(self):
+        """LOAD"*" after SAVE"@:FOO*" gives the new file, which has no extension here."""
+        dev = self.start({"AAA": OLD, "FOOBAR.PRG": OLD})
+        for command in "XE4", "XE+", "XE0", "XE+":
+            dev.command(8, command)
+        self.assertStatus(dev.save(8, "@:FOO*", NEW), 0)
+        self.assertEqual(dev.load(8, "*"), NEW)
+
+    @each(0, 1, 2, 3, 4, 5)
+    def test_change_an_open_file(self, mode):
+        """A file cannot be renamed, deleted or get a type while it is written in XE{}."""
+        dev = self.mode(mode, {"OTHER": OLD, "FILE": OLD})
+        names = "FILE", "NEW"
+        dev.open(8, 2, "FILE,P,A")
+        dev.open(8, 3, "NEW,P,W")
+        for channel in 2, 3:
+            dev.write(8, channel, NEW)
+        for name in names:
+            for command in "ET:%s,S", "R:SIXTEENCHARNAMEX=%s", "S:%s":
+                self.assertStatus(dev.command(8, command % name), 60)
+            for how in "A", "M":
+                dev.open(8, 4, name + ",P," + how)
+                self.assertStatus(dev.status(8), 60)
+                dev.close(8, 4)
+        self.assertStatus(dev.command(8, "R:RENAMED=OTHER"), 0)
+        self.assertStatus(dev.save(8, "THIRD", b"third"), 0)
+        for channel in 2, 3:
+            dev.close(8, channel)
+            self.assertStatus(dev.status(8), 0)
+        for name, data in ("FILE", OLD + NEW), ("NEW", NEW), ("THIRD", b"third"), ("RENAMED", OLD):
+            self.assertEqual(dev.load(8, name), data)
+        self.assertStatus(dev.command(8, "R:SIXTEENCHARNAMEX=NEW"), 0)
+
+    @each(1, 2, 3, 4, 5)
+    def test_load_and_save_over_a_rel_file(self, mode):
+        """LOAD and SAVE with replace refuse a REL file and leave the card alone in XE{}."""
+        dev = self.mode(mode)
+        self.write_rel(dev, 2)
+        before = {name: self.card.read(name) for name in self.card.names()}
+        for name in "REC", "REC,L":
+            self.assertIsNone(dev.load(8, name))
+            self.assertStatus(dev.status(8), 64)
+        self.assertStatus(dev.save(8, "@:REC", NEW), 64)
+        self.power_off()
+        self.assertEqual({name: self.card.read(name) for name in self.card.names()}, before)
+
+    @each(1, 2, 3, 4, 5)
+    def test_locked_rel(self, mode):
+        """A locked REL file can be read in XE{}, but not written."""
+        self.write_rel(self.mode(mode), 3)
+        self.power_off()
+        file, = self.card.names()
+        self.card.read_only(file)
+        before = self.card.read(file)
+        dev = self.start()
+        dev.command(8, "XE%d" % mode)
+        dev.open(8, 2, "REC,L")
+        self.assertStatus(dev.status(8), 0)
+        for record in 3, 1, 2:
+            dev.write(8, 15, b"P\x62" + bytes([record, 0, 1]))
+            self.assertEqual(dev.read(8, 2), b"RECORD %d" % record)
+        self.assertFalse(dev.try_write(8, 2, "NEW"))
+        dev.close(8, 2)
+        self.power_off()
+        self.assertEqual(self.card.read(file), before)
+
+    @each(1, 2, 3, 4, 5)
+    def test_copy_rel(self, mode):
+        """C copies one or more REL files in XE{}, the records stay the same."""
+        dev = self.mode(mode, {"DATA": OLD})
+        self.write_rel(dev, 40)
+        self.assertStatus(dev.command(8, "C:COPY=REC"), 0)
+        dev.open(8, 2, b"EMPTY,L,\x14")
+        dev.close(8, 2)
+        self.assertStatus(dev.command(8, "C:TWICE=EMPTY,REC,EMPTY,REC"), 0)
+        self.assertStatus(dev.command(8, "C:MIXED=REC,DATA"), 64)
+        self.assertEqual({n: t for n, t in dev.directory(8)[1].items() if n in ("COPY", "TWICE")}, {"COPY": "REL", "TWICE": "REL"})
+        for name, records in ("COPY", 40), ("TWICE", 80):
+            dev.open(8, 2, name + ",L")
+            for record in 1, 2, records // 2 + 1, records:
+                dev.write(8, 15, b"P\x62" + bytes([record, 0, 1]))
+                self.assertEqual(dev.read(8, 2), b"RECORD %d" % ((record - 1) % 40 + 1))
+            dev.write(8, 15, b"P\x62" + bytes([records + 2, 0, 1]))
+            self.assertStatus(dev.status(8), 50)
+            dev.close(8, 2)
+
+    def write_rel(self, dev, records):
+        dev.open(8, 2, "REC,L,\x14")
+        for record in range(1, records + 1):
+            dev.write(8, 15, b"P\x62" + bytes([record, 0, 1]))
+            dev.write(8, 2, b"RECORD %d" % record)
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+
+    def test_record_length(self):
+        """The longest record has 254 bytes, a file with another length is no REL file."""
+        dev = self.start({"LONG.REL": b"\xff" * 600, "NONE.REL": b"\0" * 600, "An empty one.REL": b""})
+        dev.command(8, "XE4")
+        for name in "LONG", "NONE", "\xc1N EMPTY ONE":
+            dev.open(8, 2, name + ",L")
+            self.assertStatus(dev.status(8), 64)
+            dev.close(8, 2)
+        dev.open(8, 2, b"REC,L,\xff")
+        self.assertStatus(dev.status(8), 31)
+        dev.close(8, 2)
+        dev.open(8, 2, b"REC,L,\xfe")
+        dev.write(8, 15, b"P\x62\3\0\1")
+        dev.write(8, 2, bytes(range(1, 255)))
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(self.card.read("rec.REL")[1 + 508:], bytes(range(1, 255)))
+
+    @each(0, 1, 2, 3, 4, 5)
     def test_directory(self, mode):
         """XE{} makes directories, only XE5 takes names FAT can't store."""
         dev = self.mode(mode)
