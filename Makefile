@@ -6,7 +6,7 @@ ifndef CONFIG
   QUIET  := 2>/dev/null
 endif
 
-CONFDATA     := $(shell scripts/configparser.pl --confdata $(CONFIG) $(QUIET))
+CONFDATA     := $(shell scripts/configparser.py --confdata $(CONFIG) $(QUIET))
 CONFIGSUFFIX := $(word 1,$(CONFDATA))
 OBJDIR       := obj-$(CONFIGSUFFIX)
 CONFFILES    := $(wordlist 2,99,$(CONFDATA))
@@ -34,7 +34,7 @@ all: $(OBJDIR) $(OBJDIR)/make.inc
 
 $(OBJDIR)/make.inc: $(CONFFILES) | $(OBJDIR)
 	$(E) "  CONFIG $(CONFFILES)"
-	$(Q)scripts/configparser.pl --genfiles --makeinc $(OBJDIR)/make.inc --header $(OBJDIR)/autoconf.h $(CONFIG)
+	$(Q)scripts/configparser.py --genfiles --makeinc $(OBJDIR)/make.inc --header $(OBJDIR)/autoconf.h $(CONFIG)
 
 $(OBJDIR):
 	$(E) "  MKDIR  $(OBJDIR)"
@@ -53,13 +53,16 @@ include version.mk
 DISTCONFIGS ?= uIEC uIEC3 larsp plus sw1 sw2 evo2 larsp-lcd evo2-lcd larsp-oled evo2-oled petSD+ cbmSDmini
 DISTNAME    := sd2iec-$(MAJOR).$(MINOR)$(if $(PATCHLEVEL),.$(PATCHLEVEL))$(shell echo '$(PRERELEASE)' | tr A-Z a-z)
 
+# fails when two files differ
+SAME = import filecmp, sys; assert filecmp.cmp(*sys.argv[1:], shallow=False), 'the files differ'
+
 .PHONY: dist
 dist:
 	$(Q)mkdir -p dist
 	$(Q)done=; \
 	for c in $(DISTCONFIGS); do \
 	  cfg=configs/config-$$c; \
-	  suffix=$$(scripts/configparser.pl --confdata $$cfg | cut -d' ' -f1); \
+	  suffix=$$(scripts/configparser.py --confdata $$cfg | cut -d' ' -f1); \
 	  rm -rf obj-$$suffix; \
 	  $(MAKE) --no-print-directory CONFIG=$$cfg || exit 1; \
 	  cp obj-$$suffix/sd2iec.bin dist/$(DISTNAME)-$$suffix.bin || exit 1; \
@@ -67,7 +70,7 @@ dist:
 	  $(MAKE) --no-print-directory CONFIG=$$cfg bootloader || exit 1; \
 	  hex=dist/sd2iec-bootloader-$(BOOTLOADER_VERSION)-$$(echo $$suffix | sed -e 's/evo2/larsp/' -e 's/-larsp-.*/-larsp/').hex; \
 	  case "$$done " in \
-	    *" $$hex "*) cmp obj-$$suffix/sd2iec-bootloader.hex $$hex || exit 1 ;; \
+	    *" $$hex "*) $(PYTHON) -c "$(SAME)" obj-$$suffix/sd2iec-bootloader.hex $$hex || exit 1 ;; \
 	    *) cp obj-$$suffix/sd2iec-bootloader.hex $$hex || exit 1; echo "  DIST   $$hex" ;; \
 	  esac; \
 	  done="$$done $$hex"; \
@@ -79,7 +82,7 @@ dist:
 check-size: dist
 	$(Q)dirs=""; \
 	for c in $(DISTCONFIGS); do \
-	  dirs="$$dirs obj-$$(scripts/configparser.pl --confdata configs/config-$$c | cut -d' ' -f1)"; \
+	  dirs="$$dirs obj-$$(scripts/configparser.py --confdata configs/config-$$c | cut -d' ' -f1)"; \
 	done; \
 	scripts/check-size.py $$dirs
 
@@ -117,7 +120,7 @@ test-card:
 ifdef BOARD
 	$(if $(wildcard configs/config-$(BOARD)),,$(error there is no configs/config-$(BOARD)))
 	$(Q)$(MAKE) --no-print-directory CONFIG=configs/config-$(BOARD)
-	$(Q)suffix=$$(scripts/configparser.pl --confdata configs/config-$(BOARD) | cut -d' ' -f1); \
+	$(Q)suffix=$$(scripts/configparser.py --confdata configs/config-$(BOARD) | cut -d' ' -f1); \
 	$(PYTHON) -B tests/c128/card.py "$(CARD)" obj-$$suffix/sd2iec.bin $(DISTNAME)-$$suffix.bin
 else
 	$(Q)$(PYTHON) -B tests/c128/card.py "$(CARD)"

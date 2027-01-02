@@ -355,7 +355,7 @@ avrdude -c usbasp -P usb -p m1284p \
 
 ## Build
 
-Needs `avr-gcc`, `avr-libc` and `perl`. One config:
+Needs `avr-gcc`, `avr-libc` and `python3`. One config:
 
 ```
 make CONFIG=configs/config-larsp-oled

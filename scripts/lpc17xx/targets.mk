@@ -6,7 +6,7 @@ copy:
 
 bin:
 	$(E) "  CHKSUM $(TARGET).bin"
-	$(Q)scripts/lpc17xx/lpc_checksum.pl $(TARGET).bin
+	$(Q)scripts/lpc17xx/lpc_checksum.py $(TARGET).bin
 
 program: bin
 	$(E) "  FLASH  $(TARGET).bin"
