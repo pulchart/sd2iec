@@ -11,6 +11,46 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Choose the tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      suites: ${{ steps.suites.outputs.suites }}
+    steps:
+      # the commit itself, not its merge with the target branch
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      # all changes of a pull request to lcd, or of a push. Other runs have no base and do all tests
+      - name: Suites for the changed files
+        id: suites
+        env:
+          PR_BASE: ${{ github.base_ref == 'lcd' && github.event.pull_request.base.sha || '' }}
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+          GH_TOKEN: ${{ github.token }}
+          API: repos/${{ github.repository }}
+        run: |
+          base=$BEFORE
+          if [ -n "$PR_BASE" ]; then base=$(git merge-base "$PR_BASE" HEAD || true); fi
+          suites=$(python3 -B tests/changes.py "$base")
+          # a merged pull request with the same files and a good run is tested already
+          if [ -n "$BEFORE" ]; then
+            for head in $(gh api "$API/commits/$GITHUB_SHA/pulls" --jq '.[].head.sha' || true); do
+              tree=$(gh api "$API/commits/$head" --jq .commit.tree.sha || true)
+              runs=$(gh api "$API/actions/workflows/build.yml/runs?head_sha=$head&event=pull_request&status=success" \
+                --jq .total_count || true)
+              if [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] && [ "${runs:-0}" -gt 0 ]; then suites='[]'; fi
+            done
+          fi
+          echo "suites=$suites" | tee -a "$GITHUB_OUTPUT"
+
   build:
     name: Build and size check
     runs-on: ubuntu-latest
@@ -53,13 +93,23 @@ jobs:
         id: firmware
         with:
           name: firmware${{ steps.suffix.outputs.suffix }}
-          path: dist/
+          path: dist/*.bin
           if-no-files-found: error
 
-      - name: Link the firmware in the summary
+      - uses: actions/upload-artifact@v7
+        id: bootloader
+        with:
+          name: bootloader${{ steps.suffix.outputs.suffix }}
+          path: dist/*.hex
+          if-no-files-found: error
+
+      - name: Link the files in the summary
         env:
-          URL: ${{ steps.firmware.outputs.artifact-url }}
-        run: printf '\n[Download the firmware](%s)\n\n' "$URL" >> "$GITHUB_STEP_SUMMARY"
+          FIRMWARE: ${{ steps.firmware.outputs.artifact-url }}
+          BOOTLOADER: ${{ steps.bootloader.outputs.artifact-url }}
+        run: >
+          printf 'Download the [firmware](%s) or the [boot loaders](%s).\n\n' "$FIRMWARE" "$BOOTLOADER"
+          >> "$GITHUB_STEP_SUMMARY"
 
       # to find the source line of an address
       - uses: actions/upload-artifact@v7
@@ -68,33 +118,14 @@ jobs:
           path: obj-*/sd2iec.elf
           if-no-files-found: error
 
-  # one job with its own report for each suite of tests/run.py
+  # one job with its own report for each suite of tests/run.py that tests/changes.py chooses
   test:
-    needs: build
+    needs: [build, changes]
+    if: ${{ needs.changes.outputs.suites != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - suite: commands
-            name: Files, commands and settings
-          - suite: images
-            name: Disk images and swap lists
-          - suite: multidrive
-            name: Multiple drives
-          - suite: modes
-            name: Extension modes
-          - suite: boot
-            name: Boot loader
-          - suite: loaders
-            name: Fast loaders
-          - suite: demos
-            name: Demo loaders
-          - suite: robust
-            name: Power loss and full card
-          - suite: card-read
-            name: Card read errors and changes
-          - suite: card-write
-            name: Card write errors
+        include: ${{ fromJSON(needs.changes.outputs.suites) }}
     name: "Test: ${{ matrix.name }}"
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -115,6 +146,11 @@ jobs:
           name: firmware${{ needs.build.outputs.suffix }}
           path: dist/
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: bootloader${{ needs.build.outputs.suffix }}
+          path: dist/
+
       - name: Run the tests in the emulator
         env:
           CI_SUFFIX: ${{ needs.build.outputs.suffix }}
@@ -130,9 +166,9 @@ jobs:
 
   coverage:
     name: Code coverage
-    needs: [build, test]
-    # also when a test failed
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [build, changes, test]
+    # also when a test failed, but not without the tests of the firmware
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(needs.changes.outputs.suites, '"commands"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # needs avr-binutils that can read the .elf files of the build
