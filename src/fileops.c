@@ -1394,6 +1394,16 @@ void file_open(uint8_t secondary) {
           return;
         }
 
+        /* Keep the old file if the new one cannot be stored there, a REL needs a record length */
+        if ((filetype == TYPE_REL && (!recordlen || partition[path.part].fop != &fatops))
+#if defined(CONFIG_CVT) && defined(CONFIG_HAVE_EEPROMFS)
+            || (filetype == TYPE_CVT && path.part == eefs_partition)
+#endif
+           ) {
+          set_error(ERROR_SYNTAX_UNABLE);
+          return;
+        }
+
         /* The old file, dent becomes the new one */
         cbmdirent_t dentcopy = dent;
 

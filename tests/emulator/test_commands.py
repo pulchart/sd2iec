@@ -330,6 +330,29 @@ class Commands(TestCase):
         self.assertEqual(self.card.listing(), ["ONE"])
         self.assertEqual(self.card.read("ONE"), DATA)
 
+    def test_replace_by_an_unknown_type(self):
+        """"@:ONE,L" keeps the old file where REL files cannot be stored, "@!:ONE,V,W" in the EEPROM."""
+        dev = self.start({"DISK.D64": D64()})
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        for place, types in ("", (b",L,\x32",)), ("!", (b",L,\x32", b",V,W")):
+            self.assertStatus(dev.save(8, place + ":ONE", SHORT), 0)
+            for filetype in types:
+                with self.subTest(place + filetype.decode()):
+                    dev.open(8, 2, b"@" + place.encode() + b":ONE" + filetype)
+                    self.assertStatus(dev.status(8), 31)
+                    dev.close(8, 2)
+                    self.assertEqual(dev.load(8, place + ":ONE"), SHORT)
+
+    def test_replace_by_rel_without_a_length(self):
+        """"@:ONE,L" without a record length keeps the old file."""
+        dev = self.start({"ONE": SHORT})
+        for name in b"@:ONE,L", b"@:ONE,L,", b"@:ONE,L,\0":
+            dev.open(8, 2, name)
+            self.assertStatus(dev.status(8), 31)
+            dev.close(8, 2)
+            self.assertEqual(dev.load(8, "ONE"), SHORT)
+        self.assertEqual(self.card.listing(), ["ONE"])
+
     def test_eeprom_files(self):
         """A file in the EEPROM survives a power off."""
         dev = self.start({})
