@@ -1385,12 +1385,13 @@ FRESULT create_file(path_t *path, cbmdirent_t *dent, uint8_t type, buffer_t *buf
       buf->pvt.fat.headersize = 1;
     }
     res = f_write(&buf->pvt.fat.fh, ops_scratch, buf->pvt.fat.headersize, &byteswritten);
-    if (res != FR_OK || byteswritten != buf->pvt.fat.headersize) {
-      return res;
-    }
+
+    /* the name of an x00 file must be on the card to find the open file */
+    if (res == FR_OK)
+      res = f_sync(&buf->pvt.fat.fh);
   }
 
-  return FR_OK;
+  return res;
 }
 
 /**

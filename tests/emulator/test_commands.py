@@ -68,6 +68,27 @@ class Commands(TestCase):
         self.assertEqual(dev.load(8, "T2"), SHORT + b"more")
         self.assertStatus(dev.command(8, "S:T*"), 1)
 
+    @each("SEQ", "USR", "REL")
+    def test_new_file_has_its_name_while_it_is_open(self, type):
+        """A new {} file is found by its name before it is closed."""
+        dev = self.start({"OTHER": SHORT})
+        dev.open(8, 2, b"LOG,L,\x32" if type == "REL" else "LOG,%s,W" % type[0])
+        dev.write(8, 2, b"HELLO")
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(dev.directory(8)[1], {"OTHER": "PRG", "LOG": type})
+        for command in "S:LOG", "R:NEW=LOG":
+            self.assertStatus(dev.command(8, command), 60)
+        self.assertStatus(dev.command(8, "C:LOG=OTHER"), 63)
+        if type != "REL":
+            for name, error in ("LOG,%s,W", 63), ("@:LOG,%s,W", 60), ("LOG,%s,A", 60):
+                dev.open(8, 3, name % type[0])
+                self.assertStatus(dev.status(8), error)
+                dev.close(8, 3)
+        dev.close(8, 2)
+        self.assertEqual(set(self.card.listing()), {"LOG.%s00" % type[0], "OTHER"})
+        if type != "REL":
+            self.assertEqual(dev.load(8, "LOG,%s,R" % type[0]), b"HELLO")
+
     def test_position_in_a_file_for_writing(self):
         """P back in a file that is only open for writing ends it, the data stays."""
         dev = self.start({})
