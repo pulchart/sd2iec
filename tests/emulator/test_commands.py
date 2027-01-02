@@ -209,6 +209,30 @@ class Commands(TestCase):
         self.assertStatus(dev.command(8, "S:ONE"), 1)
         self.assertEqual(dev.directory(8)[1], {})
 
+    def test_rename_on_another_drive(self):
+        """R:NEW=1:OLD renames on drive 1, where NEW must not exist."""
+        self.two_partitions(SHORT)
+        dev = self.start()
+        for command, status in ("R:NEW=2:PART2", 0), ("R:PART1=2:NEW", 0), ("R1:PART1=2:PART1", 63):
+            self.assertStatus(dev.command(8, command), status)
+        self.assertEqual(dev.directory(8, "$1")[1], {"PART1": "PRG"})
+        self.assertEqual(dev.directory(8, "$2")[1], {"PART1": "PRG"})
+        dev.command(8, "MD:SUB")
+        dev.command(8, "CD:SUB")
+        self.assertStatus(dev.command(8, "R:NEW=2:PART1"), 0)
+        self.assertEqual(dev.directory(8, "$2")[1], {"NEW": "PRG"})
+
+    def test_rename_with_one_path(self):
+        """The path of the new name is also that of an old name without one, like on a CMD FD."""
+        self.two_partitions(SHORT)
+        dev = self.start()
+        self.assertStatus(dev.command(8, "R2:NEW=PART2"), 0)
+        self.assertEqual(dev.directory(8, "$2")[1], {"NEW": "PRG"})
+        dev = self.start({"C": SHORT, "SUB/C": DATA})
+        self.assertStatus(dev.command(8, "R/SUB/:D=C"), 0)
+        self.assertEqual(dev.load(8, "C"), SHORT)
+        self.assertEqual(dev.load(8, "/SUB/:D"), DATA)
+
     def test_lock_after_another_command(self):
         """L locks the named file, whatever command came before."""
         dev = self.start({"ONE": SHORT, "ONEE": SHORT})

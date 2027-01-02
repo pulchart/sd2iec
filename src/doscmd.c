@@ -2640,11 +2640,14 @@ static void parse_rename(void) {
   if (parse_path(command_buffer+1, &newpath, &newname, 0))
     return;
 
-  if (parse_path(oldname, &oldpath, &oldname, 0))
+  /* An old name without a path is in the same directory as the new one */
+  oldpath = newpath;
+  if (ustrchr(oldname, ':') && parse_path(oldname, &oldpath, &oldname, 0))
     return;
 
   /* Rename can't move files across directories */
-  if (memcmp(&oldpath.dir, &newpath.dir, sizeof(newpath.dir))) {
+  if (oldpath.part == newpath.part &&
+      memcmp(&oldpath.dir, &newpath.dir, sizeof(newpath.dir))) {
     set_error(ERROR_FILE_NOT_FOUND);
     return;
   }
@@ -2663,13 +2666,14 @@ static void parse_rename(void) {
     return;
   }
 
-  /* Check if the new name already exists, FAT finds the old file if only the case changes */
-  if (partition[newpath.part].fop != &fatops ||
+  /* Check if the new name already exists, FAT finds the old file if only the case changes. */
+  /* The file stays on the drive or partition of the old name.                            */
+  if (partition[oldpath.part].fop != &fatops ||
 #ifdef CONFIG_XE5
       file_extension_mode == 5 ||
 #endif
       !names_differ_in_case(oldname, newname)) {
-    res = first_match(&newpath, newname, FLAG_HIDDEN, &dent);
+    res = first_match(&oldpath, newname, FLAG_HIDDEN, &dent);
     if (res == 0) {
       set_error(ERROR_FILE_EXISTS);
       return;
