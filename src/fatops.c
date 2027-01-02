@@ -1792,26 +1792,42 @@ int8_t fat_readdir(dh_t *dh, cbmdirent_t *dent) {
   return 0;
 }
 
-#ifdef CONFIG_MULTIDRIVE
 /**
- * fat_in_use - check if a file is the mounted image of a drive
+ * fat_in_use - check if a file is open for writing or a mounted image
  * @path: path of the file
- * @dent: directory entry of the file
+ * @name: its name on the card
  *
- * Several drives can share a FAT volume, so one of them can reach the
- * image another one has mounted. Returns 1 and sets error 60 for such a
- * file, which must not be deleted or renamed, 0 otherwise. The files of
- * LP devices are closed, so they are never in use.
+ * A file that is open for writing remembers the place of its entry. Several
+ * drives can share a FAT volume, so one of them can reach the image another
+ * one has mounted. Returns 1 and sets error 60 for such a file, which must
+ * not be deleted or renamed, 0 otherwise. The files of LP devices are
+ * closed, so they are never in use.
  */
-static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
+uint8_t fat_in_use(path_t *path, uint8_t *name) {
   uint8_t i;
+  FATFS *fs  = partition[path->part].fatfs;
+  FIL   *fil = &partition[path->part].imagehandle;      /* unused, this is fatops */
 
 #ifdef CONFIG_MD_LP
   lp_close_all();               // opened again when more data arrives
 #endif
 
+  fs->cdir = path->dir.fat;
+  if (f_open(fs, fil, name, FA_OPEN_EXISTING | FA_READ) != FR_OK)
+    return 0;
+
+  for (i = 0; i < CONFIG_BUFFER_COUNT; i++) {
+    FIL *fh = &buffers[i].pvt.fat.fh;
+
+    if (buffers[i].allocated && buffers[i].cleanup == fat_file_close &&
+        (fh->flag & FA_WRITE) && fh->obj.fs == fs &&
+        fh->dir_sect == fil->dir_sect && fh->dir_ptr == fil->dir_ptr)
+      goto in_use;
+  }
+
+#ifdef CONFIG_MULTIDRIVE
   /* nothing to compare: an empty file has no cluster */
-  if (dent->pvt.fat.cluster == 0)
+  if (fil->obj.sclust == 0)
     return 0;
 
   for (i = 0; i < max_part; i++) {
@@ -1824,17 +1840,17 @@ static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
 #endif
        )
       continue;
-    if (image_fil(i)->obj.fs == partition[path->part].fatfs &&
-        image_fil(i)->obj.sclust == dent->pvt.fat.cluster) {
-      set_error(ERROR_WRITE_FILE_OPEN);
-      return 1;
-    }
+    if (image_fil(i)->obj.fs == fs &&
+        image_fil(i)->obj.sclust == fil->obj.sclust)
+      goto in_use;
   }
-  return 0;
-}
-#else
-#  define fat_in_use(path, dent) 0
 #endif
+  return 0;
+
+in_use:
+  set_error(ERROR_WRITE_FILE_OPEN);
+  return 1;
+}
 
 /**
  * fat_delete - Delete a file/directory on FAT
@@ -1847,7 +1863,7 @@ static uint8_t fat_in_use(path_t *path, cbmdirent_t *dent) {
 uint8_t fat_delete(path_t *path, cbmdirent_t *dent) {
   FRESULT res;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return 255;
 
   set_dirty_led(1);
@@ -2327,7 +2343,7 @@ void fat_rename(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   exttype_t exttype;
   uint8_t newlen;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return;
 
   part->fatfs->cdir = path->dir.fat;
@@ -3074,6 +3090,8 @@ void fat_format_image(path_t *path, uint8_t *name, uint8_t *id) {
 #endif
     pet2asc(ops_scratch);
 
+  if (fat_in_use(path, ops_scratch))
+    return;
   res = f_open(part->fatfs,
                &part->imagehandle,
                ops_scratch, FA_OPEN_EXISTING|FA_READ|FA_WRITE);
@@ -3223,7 +3241,7 @@ static void fat_change_type(path_t *path, cbmdirent_t *dent, uint8_t newtype) {
   uint8_t *x00ext;
   FRESULT  res;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return;
 
 #ifdef CONFIG_CVT
@@ -3335,7 +3353,7 @@ static void fat_convert(path_t *path, cbmdirent_t *dent, uint8_t *newname) {
   FRESULT res;
   uint8_t *x00ext = NULL;
 
-  if (fat_in_use(path, dent))
+  if (fat_in_use(path, dent->pvt.fat.realname))
     return;
 
   if (newname == NULL) {

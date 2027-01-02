@@ -182,6 +182,29 @@ class Names(TestCase):
                 self.assertEqual(dev.directory(8)[1], {"REC": shown(file, "L")})
 
     @each(0, 1, 2, 3, 4, 5)
+    def test_change_an_open_file(self, mode):
+        """A file cannot be renamed, deleted or get a type while it is written in XE{}."""
+        dev = self.mode(mode, {"OTHER": OLD, "FILE": OLD})
+        names = "FILE", "NEW"
+        dev.open(8, 2, "FILE,P,A")
+        dev.open(8, 3, "NEW,P,W")
+        for channel in 2, 3:
+            dev.write(8, channel, NEW)
+        for name in names:
+            for command in "ET:%s,S", "R:SIXTEENCHARNAMEX=%s", "S:%s":
+                # a new x00 file has no header yet, so this name is not found
+                self.assertStatus(dev.command(8, command % name), 62 if (mode, name, command[0]) in
+                                  ((2, "NEW", "E"), (2, "NEW", "R")) else 1 if (mode, name) == (2, "NEW") else 60)
+        self.assertStatus(dev.command(8, "R:RENAMED=OTHER"), 0)
+        self.assertStatus(dev.save(8, "THIRD", b"third"), 0)
+        for channel in 2, 3:
+            dev.close(8, channel)
+            self.assertStatus(dev.status(8), 0)
+        for name, data in ("FILE", OLD + NEW), ("NEW", NEW), ("THIRD", b"third"), ("RENAMED", OLD):
+            self.assertEqual(dev.load(8, name), data)
+        self.assertStatus(dev.command(8, "R:SIXTEENCHARNAMEX=NEW"), 0)
+
+    @each(0, 1, 2, 3, 4, 5)
     def test_directory(self, mode):
         """XE{} makes directories, only XE5 takes names FAT can't store."""
         dev = self.mode(mode)
