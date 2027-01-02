@@ -3717,7 +3717,7 @@ static void d64_format(path_t *path, uint8_t *name, uint8_t *id) {
   /* Without an id the disk is only cleared, with its old id */
   uint8_t fastformat = 1;
 
-  if (id != NULL) {
+  if (id != NULL && id[0]) {
     /* An id followed by +/- overrides the fast format setting */
     fastformat = globalflags & FASTFORMAT;
     if (id[0] && id[1]) {
@@ -3727,7 +3727,7 @@ static void d64_format(path_t *path, uint8_t *name, uint8_t *id) {
     if (d64_format_full)
       fastformat = 0;
     idbuf[0] = id[0];
-    idbuf[1] = id[1];
+    idbuf[1] = id[1] ? id[1] : 0xa0;
   } else if (d64_getid(path, idbuf))
     return;
 

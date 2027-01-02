@@ -58,8 +58,9 @@ class Formats(TestCase):
         """N with only a name clears a {}."""
         self.enter(kind)
         self.assertStatus(self.dev.save(8, "ONE", DATA), 0)
-        self.assertStatus(self.dev.command(8, "N:EMPTY"), 0)
-        self.assertEqual(self.dev.directory(8), ("EMPTY", {}))
+        for command in "N:EMPTY,", "N:EMPTY":
+            self.assertStatus(self.dev.command(8, command), 0)
+            self.assertEqual(self.dev.directory(8), ("EMPTY", {}))
         self.assertEqual(list(self.image(kind).files()), [])
 
     @each(*FORMATS)
