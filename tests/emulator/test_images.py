@@ -229,6 +229,47 @@ class Formats(TestCase):
         self.assertStatus(self.dev.save(8, "TWO", SHORT), 0)
         self.assertEqual(set(self.image(kind).files()), {"ONE", "TWO"})
 
+    @each(*FORMATS)
+    def test_change_an_open_file(self, kind):
+        """S, @ and ,A leave a file alone that is being written in a {}, the other files are complete."""
+        self.enter(kind)
+        dev = self.dev
+        self.assertStatus(dev.save(8, "ONE", SHORT), 0)
+        dev.open(8, 2, "ONE,P,A")
+        dev.open(8, 3, "NEW,P,W")
+        for channel in 2, 3:
+            dev.write(8, channel, DATA[:600])
+        for name in "ONE", "NEW":
+            self.assertStatus(dev.command(8, "S:" + name), 60)
+            dev.open(8, 4, name + ",P,A")
+            self.assertStatus(dev.status(8), 60)
+            dev.close(8, 4)
+            self.assertStatus(dev.save(8, "@:" + name, SHORT), 60)
+        self.assertStatus(dev.save(8, "THIRD", DATA[:900]), 0)
+        for channel in 2, 3:
+            dev.write(8, channel, DATA[600:1200])
+            dev.close(8, channel)
+            self.assertStatus(dev.status(8), 0)
+        self.assertEqual(dev.load(8, "ONE"), SHORT + DATA[:1200])
+        self.assertEqual(dev.load(8, "NEW"), DATA[:1200])
+        self.assertEqual(dev.load(8, "THIRD"), DATA[:900])
+        self.assertStatus(dev.command(8, "S:NEW"), 1)
+        self.assertEqual(set(self.image(kind).files()), {"ONE", "THIRD"})
+
+    @each(*FORMATS)
+    def test_format_with_an_open_file(self, kind):
+        """N of a {} closes the open files first, the new disk has only what is saved later."""
+        self.enter(kind)
+        dev = self.dev
+        dev.open(8, 2, "NEW,P,W")
+        dev.write(8, 2, DATA[:600])
+        self.assertStatus(dev.command(8, "N:EMPTY"), 0)
+        self.assertStatus(dev.save(8, "THIRD", DATA[:900]), 0)
+        self.assertFalse(dev.try_write(8, 2, DATA[:600]))
+        dev.close(8, 2)
+        self.assertEqual(dev.load(8, "THIRD"), DATA[:900])
+        self.assertEqual(list(self.image(kind).files()), ["THIRD"])
+
 
 class Create(TestCase):
     """Create disk images on the card with N."""
@@ -491,6 +532,15 @@ class Geos(TestCase):
         dev.save(8, "DOC", SHORT)
         self.assertStatus(dev.command(8, "EC:OTHER,G"), 63)
         self.assertEqual(set(self.card.image("DISK.D64").files()), {"DOC", "OTHER"})
+
+    def test_format_with_an_open_cvt(self):
+        """N closes a file that is being written with ,W,V, which is no CVT yet."""
+        dev = self.start({"DISK.D64": D64()})
+        self.assertStatus(dev.command(8, "CD:DISK.D64"), 0)
+        dev.open(8, 2, "FILE,P,W,V")
+        dev.write(8, 2, DATA[:600])
+        self.assertStatus(dev.command(8, "N:EMPTY,A"), 0)
+        self.assertEqual(dev.directory(8), ("EMPTY", {}))
 
     def test_copy_missing_record(self):
         """Copy one VLIR record, a missing record gives 50."""

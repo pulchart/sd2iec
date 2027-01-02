@@ -99,6 +99,7 @@ uint8_t d64_is_cvt_channel(buffer_t *buf);
 #endif
 
 /* commit BAM buffer and errorcache contents to storage medium */
+uint8_t d64_in_use(path_t *path, cbmdirent_t *dent);
 uint8_t d64_commit(void);
 
 void d64_raw_directory(path_t *path, buffer_t *buf);

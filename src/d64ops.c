@@ -2348,10 +2348,39 @@ static void d64_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t
   set_error(ERROR_SYNTAX_UNABLE);
 }
 
+/* A file of an image that is being written, dh is its entry or NULL for any */
+static buffer_t *find_writer(uint8_t part, struct d64dh *dh) {
+  for (buffer_t *buf = buffers; buf < buffers + CONFIG_BUFFER_COUNT; buf++)
+    if (buf->allocated && buf->refill == d64_write && buf->pvt.d64.part == part &&
+        (dh == NULL || !memcmp(&buf->pvt.d64.dh, dh, 3)))   /* without hidden */
+      return buf;
+
+  return NULL;
+}
+
+/**
+ * d64_in_use - check if a file is open for writing
+ * @path: path of the file
+ * @dent: directory entry of the file
+ *
+ * The close of such a file needs its entry and its blocks. Returns 1 and
+ * sets error 60 for it, 0 for all other files.
+ */
+uint8_t d64_in_use(path_t *path, cbmdirent_t *dent) {
+  if (find_writer(path->part, &dent->pvt.dxx.dh) == NULL)
+    return 0;
+
+  set_error(ERROR_WRITE_FILE_OPEN);
+  return 1;
+}
+
 static uint8_t d64_delete(path_t *path, cbmdirent_t *dent) {
   uint8_t linkbuf[2];
 
   if (d64_locked(path->part))
+    return 255;
+
+  if (d64_in_use(path, dent))
     return 255;
 
   /* Read the directory entry of the file */
@@ -3663,6 +3692,11 @@ static void d64_format(path_t *path, uint8_t *name, uint8_t *id) {
 
   if (d64_locked(part))
     return;
+
+  /* their blocks are free after the format */
+  while ((buf = find_writer(part, NULL)) != NULL)
+    cleanup_and_free_buffer(buf);
+  set_error(ERROR_OK);          // the close of a bad CVT has set one
 
   /* grab a buffer as work area */
   buf = alloc_buffer();
