@@ -3771,6 +3771,7 @@ void parse_doscommand(void) {
 
   case 'L':
     /* Toggle the read-only flag of a file */
+    clean_cmdbuffer();
     change_attrib(command_buffer+1, FLAG_RO, 0, 1);
     break;
 

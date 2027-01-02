@@ -188,6 +188,16 @@ class Commands(TestCase):
         self.assertStatus(dev.command(8, "S:ONE"), 1)
         self.assertEqual(dev.directory(8)[1], {})
 
+    def test_lock_after_another_command(self):
+        """L locks the named file, whatever command came before."""
+        dev = self.start({"ONE": SHORT, "ONEE": SHORT})
+        dev.command(8, "S:NONE")
+        self.assertStatus(dev.command(8, "L:ONE"), 0)
+        self.assertEqual(dev.directory(8)[1], {"ONE": "PRG<", "ONEE": "PRG"})
+        dev.command(8, "S:NONE")
+        self.assertStatus(dev.command(8, "L:ONE"), 0)
+        self.assertEqual(dev.directory(8)[1], {"ONE": "PRG", "ONEE": "PRG"})
+
     def test_card_size(self):
         """DI gives the number of sectors of the card."""
         dev = self.start({})
