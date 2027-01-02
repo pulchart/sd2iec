@@ -68,6 +68,16 @@ class Commands(TestCase):
         self.assertEqual(dev.load(8, "T2"), SHORT + b"more")
         self.assertStatus(dev.command(8, "S:T*"), 1)
 
+    def test_position_in_a_file_for_writing(self):
+        """P back in a file that is only open for writing ends it, the data stays."""
+        dev = self.start({})
+        dev.open(8, 2, "ONE,P,W")
+        dev.write(8, 2, DATA)
+        dev.command(8, b"P\x02" + bytes(4))
+        dev.close(8, 2)
+        self.power_off()
+        self.assertEqual(self.card.read(self.card.names()[0]), DATA)
+
     def test_two_open_files(self):
         """Read one file while another one is written."""
         dev = self.start({"ONE": DATA})

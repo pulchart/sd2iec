@@ -730,6 +730,7 @@ static uint8_t fat_file_read(buffer_t *buf) {
   res = f_read(&buf->pvt.fat.fh, buf->data+2, (buf->recordlen ? buf->recordlen : 254), &bytesread);
   if (res != FR_OK) {
     parse_error(res,1);
+    f_close(&buf->pvt.fat.fh);  /* keep what was written before a P went back */
     free_buffer(buf);
     return 1;
   }
