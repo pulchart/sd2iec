@@ -54,6 +54,15 @@ class Formats(TestCase):
         self.assertEqual(image.sector(39, 1)[:2], bytes([0, 0xff]))
 
     @each(*FORMATS)
+    def test_format_without_an_id(self, kind):
+        """N with only a name clears a {}."""
+        self.enter(kind)
+        self.assertStatus(self.dev.save(8, "ONE", DATA), 0)
+        self.assertStatus(self.dev.command(8, "N:EMPTY"), 0)
+        self.assertEqual(self.dev.directory(8), ("EMPTY", {}))
+        self.assertEqual(list(self.image(kind).files()), [])
+
+    @each(*FORMATS)
     def test_full(self, kind):
         """A full {} gives 72, the files in it stay intact."""
         self.enter(kind)

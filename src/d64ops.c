@@ -3680,50 +3680,37 @@ static void d64_format(path_t *path, uint8_t *name, uint8_t *id) {
   if (bam_buffer2)
     bam_buffer2->pvt.bam.part = 0xff;
 
+  /* Without an id the disk is only cleared, with its old id */
+  uint8_t fastformat = 1;
+
   if (id != NULL) {
     /* An id followed by +/- overrides the fast format setting */
-    uint8_t fastformat = globalflags & FASTFORMAT;
+    fastformat = globalflags & FASTFORMAT;
     if (id[0] && id[1]) {
       if (id[2] == '+') fastformat = 1;
       if (id[2] == '-') fastformat = 0;
     }
     if (d64_format_full)
       fastformat = 0;
-
-    /* Clear the data area of the disk image, only the directory track in fast mode */
-    if (fastformat) {
-      if (d64_format_track(part, buf, get_param(part, DIR_TRACK)))
-        return;
-      /* the second D71 BAM sector lies outside of the directory track */
-      if ((partition[part].imagetype & D64_TYPE_MASK) == D64_TYPE_D71 &&
-          d64_format_track(part, buf, D71_BAM2_TRACK))
-        return;
-#ifdef CONFIG_D80D82
-      /* so does the BAM of D80 and D82 */
-      if (((partition[part].imagetype & D64_TYPE_MASK) == D64_TYPE_D80 ||
-           (partition[part].imagetype & D64_TYPE_MASK) == D64_TYPE_D82) &&
-          d64_format_track(part, buf, D80_BAM_TRACK))
-        return;
-#endif
-    } else {
-      for (t=1; t<=get_param(part, LAST_TRACK); t++) {
-        if (d64_format_track(part, buf, t))
-          return;
-      }
-    }
-
-    /* Copy the new ID into the buffer */
     idbuf[0] = id[0];
     idbuf[1] = id[1];
-  } else {
-    /* Read the old ID into the buffer */
-    if (d64_getid(path, idbuf))
-      return;
+  } else if (d64_getid(path, idbuf))
+    return;
 
+  /* Clear the data area of the disk image, only the directory track in fast mode */
+  for (t=1; t<=get_param(part, LAST_TRACK); t++) {
+    if (fastformat && t != get_param(part, DIR_TRACK)) {
+      uint8_t type = partition[part].imagetype & D64_TYPE_MASK;
 
-    /* clear the entire directory track */
-    /* This is not accurate, but I do not care. */
-    if (d64_format_track(part, buf, get_param(part, DIR_TRACK)))
+      /* the second BAM sector of a D71 and the BAM of D80 and D82 are elsewhere */
+      if (!(type == D64_TYPE_D71 && t == D71_BAM2_TRACK)
+#ifdef CONFIG_D80D82
+          && !((type == D64_TYPE_D80 || type == D64_TYPE_D82) && t == D80_BAM_TRACK)
+#endif
+         )
+        continue;
+    }
+    if (d64_format_track(part, buf, t))
       return;
   }
   idbuf[2] = 0xa0;
