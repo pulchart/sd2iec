@@ -351,7 +351,7 @@ doxygen:
 	-rm -rf doxyinput
 	mkdir doxyinput
 	cp src/*.h src/*.c doxyinput
-	scripts/src2doxy.pl doxyinput/*.h doxyinput/*.c
+	scripts/src2doxy.py doxyinput/*.h doxyinput/*.c
 	doxygen scripts/doxygen.conf
 
 # Display size of file.

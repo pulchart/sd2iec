@@ -42,7 +42,7 @@ NM = arm-none-eabi-nm
 
 #---------------- Bootloader ----------------
 BINARY_LENGTH = 0x80000
-CRCGEN        = scripts/lpc17xx/crcgen-lpc.pl
+CRCGEN        = scripts/crcgen.py lpc17xx
 
 
 #---------------- Architecture variables ----------------

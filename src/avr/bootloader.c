@@ -47,7 +47,7 @@
 #define SECTOR_SIZE   512
 #define FILE_SECTORS  (BINARY_LENGTH / SECTOR_SIZE)
 
-/* End of the firmware, written by crcgen-avr.pl */
+/* End of the firmware, written by crcgen.py */
 typedef struct {
   uint32_t devid;
   uint16_t version;

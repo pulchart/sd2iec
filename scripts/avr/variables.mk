@@ -31,7 +31,7 @@ AVRDUDE = avrdude
 # Set MCU name and length of binary for bootloader
 # WARNING: Fuse settings not tested!
 MCU    := $(CONFIG_MCU)
-CRCGEN := scripts/avr/crcgen-avr.pl
+CRCGEN := scripts/crcgen.py avr
 
 ifeq ($(MCU),atmega128)
   BINARY_LENGTH = 0x1f000
@@ -150,9 +150,7 @@ ARCH_CFLAGS  = -mmcu=$(MCU) -funsigned-char -funsigned-bitfields -fpack-struct -
 ARCH_ASFLAGS = -mmcu=$(MCU)
 ARCH_LDFLAGS = $(EXTMEMOPTS)
 
-# these are needed for GCC 4.3.2, which is more aggressive at inlining
-# gcc-4.2 knows one of those, but it tends to increase code size
-ifeq ($(shell $(CC) --version|scripts/gcctest.pl),YES)
+# gcc is more aggressive at inlining since version 4.3, that increases code size
 #ARCH_CFLAGS += --param inline-call-cost=3
 ARCH_CFLAGS += -fno-inline-small-functions
 ARCH_CFLAGS += -fno-move-loop-invariants
@@ -164,7 +162,6 @@ ARCH_CFLAGS += -fno-split-wide-types
 #ARCH_CFLAGS += -fno-reorder-blocks-and-partition
 #ARCH_CFLAGS += -fno-reorder-functions
 #ARCH_CFLAGS += -fno-toplevel-reorder
-endif
 
 # link time optimisation, one partition avoids a gcc warning
 ARCH_CFLAGS += -flto -flto-partition=one

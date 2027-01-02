@@ -63,7 +63,7 @@ jobs:
       - name: Install the tools
         run: >
           dnf -y install --setopt=install_weak_deps=False
-          avr-gcc avr-libc avr-binutils make perl python3
+          avr-gcc avr-libc avr-binutils make python3
 
       # the commit itself, not its merge with the target branch
       - uses: actions/checkout@v7
@@ -134,7 +134,7 @@ jobs:
       - name: Install the tools
         run: >
           dnf -y install --setopt=install_weak_deps=False
-          dosfstools exfatprogs gcc make mtools perl python3
+          dosfstools exfatprogs gcc make mtools python3
 
       # the commit itself, not its merge with the target branch
       - uses: actions/checkout@v7
@@ -177,7 +177,7 @@ jobs:
       - name: Install the tools
         run: >
           dnf -y install --setopt=install_weak_deps=False
-          avr-binutils make perl python3
+          avr-binutils make python3
 
       # the commit itself, not its merge with the target branch
       - uses: actions/checkout@v7
