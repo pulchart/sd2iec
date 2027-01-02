@@ -158,12 +158,21 @@ The emulator stops when the firmware does something it must not do, for example 
 
 ### CI
 
-GitHub runs `make check-size` and `make test-dist` for every pull request. Each suite of `SUITES` in `run.py` is a job with its own report, and a last job joins their coverage. The page of the run shows
+GitHub runs `make check-size` for every pull request and `make test-dist` for the suites that the change needs. Each suite of `SUITES` in `run.py` is a job with its own report, and a last job joins their coverage if the firmware was tested. `changes.py` chooses the suites by the changed files of the whole pull request:
 
-- the free flash and RAM of each build,
+| Change | Suites |
+|---|---|
+| only the boot loader, its version or its tests | `boot` |
+| only the firmware or its tests | all except `boot` |
+| something that both use, such as the emulator, the card driver, a header or the Makefile | all |
+| only documents | none |
+
+A push to `lcd` is chosen in the same way. It runs no tests if it is a merged pull request with the same files that passed. A pull request to another branch and a run started by hand do all. The page of the run shows
+
+- the free flash and RAM of each firmware and boot loader,
 - the result of each test on each board, with the output of the ones that failed,
 - a table of the extension modes, with one column for each mode and all changes from one mode to another,
 - the known bugs,
 - the coverage with the functions that no test ran.
 
-The firmware and the `.elf` files can be downloaded there. Their version ends with the number of the pull request and the commit instead of `-JPU`, for example `V1.208.1-PR6.B15099C`, and the file names have it too. A build of `lcd` has `-LCD` and the commit.
+The firmware, the boot loaders and the `.elf` files can be downloaded there. The version of the firmware ends with the number of the pull request and the commit instead of `-JPU`, for example `V1.208.1-PR6.B15099C`, and the file names have it too. A build of `lcd` has `-LCD` and the commit.

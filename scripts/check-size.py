@@ -24,6 +24,9 @@ RAM_SIZE = {
     "atmega1281": 8192,
 }
 
+# internal flash size in bytes, the boot loader has the part behind BINARY_LENGTH
+FLASH_SIZE = 0x20000
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VARIABLES_MK = os.path.join(ROOT, "scripts", "avr", "variables.mk")
 
@@ -66,6 +69,24 @@ def section_sizes(elf):
     return sizes
 
 
+def used(elf):
+    """Return the bytes of flash and RAM that a program uses."""
+    sec = section_sizes(elf)
+    data = sec.get(".data", 0)
+    return sec.get(".text", 0) + sec.get(".boot_version", 0) + data, data + sec.get(".bss", 0) + sec.get(".noinit", 0)
+
+
+def report(title, header, rows):
+    """Print a table, return it as Markdown."""
+    table = [header] + [tuple(map(str, row)) for row in rows]
+    width = [max(map(len, column)) for column in zip(*table)]
+    for first, *rest in table:
+        print("  ".join([first.ljust(width[0])] + [text.rjust(w) for text, w in zip(rest, width[1:])]))
+    print()
+    lines = ["| %s |" % " | ".join(row) for row in table]
+    return "\n".join(["### " + title, "", lines[0], "|---" + "|---:" * (len(header) - 1) + "|"] + lines[1:]) + "\n\n"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("objdirs", nargs="+", help="obj-* build directories")
@@ -77,6 +98,7 @@ def main():
 
     flash = flash_limits()
     rows = []
+    loaders = {}        # boards with the same file are in one row
     violations = []
     for objdir in args.objdirs:
         name = os.path.basename(os.path.normpath(objdir))
@@ -84,9 +106,7 @@ def main():
         if mcu not in flash or mcu not in RAM_SIZE or mcu not in LIMITS:
             violations.append("%s: no limits for %s" % (name, mcu))
             continue
-        sec = section_sizes(os.path.join(objdir, "sd2iec.elf"))
-        program = sec.get(".text", 0) + sec.get(".data", 0)
-        ram = sec.get(".data", 0) + sec.get(".bss", 0) + sec.get(".noinit", 0)
+        program, ram = used(os.path.join(objdir, "sd2iec.elf"))
         free_flash = flash[mcu] - program
         free_ram = RAM_SIZE[mcu] - ram
         min_flash = LIMITS[mcu]["flash_margin"] + args.extra_flash_margin
@@ -102,22 +122,29 @@ def main():
             violations.append("%s: free RAM %d is below minimum %d"
                               % (name, free_ram, min_ram))
 
-    header = ("build", "program / limit", "free flash", "free RAM")
-    table = [header] + [(r[0], r[1], str(r[2]), str(r[3])) for r in rows]
-    width = [max(len(r[i]) for r in table) for i in range(4)]
-    for r in table:
-        print("%-*s  %*s  %*s  %*s" % (width[0], r[0], width[1], r[1],
-                                       width[2], r[2], width[3], r[3]))
+        loader = os.path.join(objdir, "sd2iec-bootloader")
+        if os.path.exists(loader + ".hex"):
+            with open(loader + ".hex") as f:
+                loaders.setdefault((mcu, f.read()), []).append((name.split("-", 2)[-1], loader + ".elf"))
+
+    header = ("program / limit", "free flash", "free RAM")
+    text = report("Firmware", ("build",) + header, rows)
+    if loaders:
+        rows = []
+        for (mcu, _), boards in loaders.items():
+            program, ram = used(boards[0][1])
+            limit = FLASH_SIZE - flash[mcu]
+            rows.append((", ".join(board for board, _ in boards), "%d / %d" % (program, limit),
+                         limit - program, RAM_SIZE[mcu] - ram))
+        text += report("Boot loaders", ("boards",) + header, rows)
     for v in violations:
         print("FAIL " + v)
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
-            f.write("### Builds\n\n")
             f.writelines("**FAIL** %s\n\n" % v for v in violations)
-            f.write("| %s |\n|---|---:|---:|---:|\n" % " | ".join(header))
-            f.writelines("| %s |\n" % " | ".join(r) for r in table[1:])
+            f.write(text)
     return 1 if violations else 0
 
 
