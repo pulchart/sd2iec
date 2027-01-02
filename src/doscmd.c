@@ -846,7 +846,8 @@ static uint8_t parse_bool(void) {
   }
 }
 
-#define SCRATCH_FILES 0xff
+#define SCRATCH_FILES   0xff
+#define SCRATCH_SKIPPED 0xfe    /* the same, and one was open for writing */
 
 /* Set the lock flag of all files of the list at str to attr, or delete them */
 /* with SCRATCH_FILES                                                        */
@@ -868,7 +869,7 @@ static void for_each_file(uint8_t *str, uint8_t attr) {
     if (parse_path(filename, &path, &name, 0))
       return;
 
-    if (attr != SCRATCH_FILES && name[0] == '$' && name[1] == 0) {
+    if (attr < SCRATCH_SKIPPED && name[0] == '$' && name[1] == 0) {
       set_attrib(&path, NULL, FLAG_RO, attr);
     } else {
       if (opendir(&matchdh, &path))
@@ -885,11 +886,14 @@ static void for_each_file(uint8_t *str, uint8_t attr) {
         if ((dent.typeflags & TYPE_MASK) == TYPE_DIR)
           continue;
 
-        if (attr == SCRATCH_FILES) {
+        if (attr >= SCRATCH_SKIPPED) {
           cnt = file_delete(&path, &dent);
-          if (cnt == 255)
+          if (cnt != 255)
+            count += cnt;
+          else if (current_error == ERROR_WRITE_FILE_OPEN)
+            attr = SCRATCH_SKIPPED;
+          else
             return;
-          count += cnt;
         } else {
           set_attrib(&path, &dent, FLAG_RO, attr);
           if (current_error != ERROR_OK)
@@ -898,7 +902,7 @@ static void for_each_file(uint8_t *str, uint8_t attr) {
       }
     }
 
-    if (attr != SCRATCH_FILES && current_error != ERROR_OK)
+    if (attr < SCRATCH_SKIPPED && current_error != ERROR_OK)
       return;
 
     filename = ustr1tok(NULL,',',&tmp);
@@ -906,6 +910,8 @@ static void for_each_file(uint8_t *str, uint8_t attr) {
 
   if (attr == SCRATCH_FILES)
     set_error_ts(ERROR_SCRATCHED,count,0);
+  else if (attr == SCRATCH_SKIPPED)
+    set_error(ERROR_WRITE_FILE_OPEN);
 }
 
 /* Split the command at the first =, returns what follows it. Without */

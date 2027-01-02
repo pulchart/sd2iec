@@ -57,6 +57,17 @@ class Commands(TestCase):
         self.assertStatus(dev.status(8), 0)
         self.assertEqual(self.card.read("ONE"), SHORT + b"more")
 
+    def test_scratch_skips_an_open_file(self):
+        """S with a pattern deletes all files but the one that is being written, and gives 60."""
+        dev = self.start(dict.fromkeys(("T1", "T2", "T3", "OTHER"), SHORT))
+        dev.open(8, 2, "T2,P,A")
+        dev.write(8, 2, b"more")
+        self.assertStatus(dev.command(8, "S:T*"), 60)
+        dev.close(8, 2)
+        self.assertEqual(set(dev.directory(8)[1]), {"T2", "OTHER"})
+        self.assertEqual(dev.load(8, "T2"), SHORT + b"more")
+        self.assertStatus(dev.command(8, "S:T*"), 1)
+
     def test_two_open_files(self):
         """Read one file while another one is written."""
         dev = self.start({"ONE": DATA})
