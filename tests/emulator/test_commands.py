@@ -336,6 +336,21 @@ class Commands(TestCase):
         self.assertEqual(dev.load(8, "!:B"), DATA[:300])
         self.assertStatus(dev.command(8, "S!:A"), 1)
 
+    def test_second_append_to_an_eeprom_file(self):
+        """A file in the EEPROM that is being written cannot be opened with ,A too."""
+        dev = self.start({})
+        dev.save(8, "!:X", SHORT)
+        dev.open(8, 2, "!:X,P,A")
+        dev.write(8, 2, DATA[:200])
+        dev.open(8, 3, "!:X,P,A")
+        self.assertStatus(dev.status(8), 60)
+        dev.close(8, 3)
+        dev.write(8, 2, DATA[200:300])
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(dev.load(8, "!:X"), SHORT + DATA[:300])
+        self.assertStatus(dev.command(8, "S!:X"), 1)
+
     def test_append_to_eeprom_files(self):
         """,A adds to files of several lengths in the EEPROM."""
         dev = self.start({})

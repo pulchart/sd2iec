@@ -230,6 +230,10 @@ class Names(TestCase):
                 # a new x00 file has no header yet, so this name is not found
                 self.assertStatus(dev.command(8, command % name), 62 if (mode, name, command[0]) in
                                   ((2, "NEW", "E"), (2, "NEW", "R")) else 1 if (mode, name) == (2, "NEW") else 60)
+            for how in "A", "M":
+                dev.open(8, 4, name + ",P," + how)
+                self.assertStatus(dev.status(8), 62 if (mode, name) == (2, "NEW") else 60)
+                dev.close(8, 4)
         self.assertStatus(dev.command(8, "R:RENAMED=OTHER"), 0)
         self.assertStatus(dev.save(8, "THIRD", b"third"), 0)
         for channel in 2, 3:

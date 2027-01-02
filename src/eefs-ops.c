@@ -250,6 +250,21 @@ static void eefs_open_read(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8
   buf->refill(buf);
 }
 
+/* Sets error 60 and returns 1 if the file is open for writing: a second one */
+/* would write to the same place, and the entry must not go to another file. */
+static uint8_t eefs_in_use(cbmdirent_t *dent) {
+  eefs_fh_t fh;
+
+  if (eepromfs_open(dent->name, &fh, EEFS_MODE_READ) == EEFS_ERROR_OK)
+    for (buffer_t *buf = buffers; buf < buffers + CONFIG_BUFFER_COUNT; buf++)
+      if (buf->allocated && buf->refill == eefs_refill_write &&
+          buf->pvt.eefh.entry == fh.entry) {
+        set_error(ERROR_WRITE_FILE_OPEN);
+        return 1;
+      }
+  return 0;
+}
+
 static void eefs_open_write(path_t *path, cbmdirent_t *dent, uint8_t type,
                             buffer_t *buf, uint8_t append) {
   (void)path;
@@ -268,6 +283,8 @@ static void eefs_open_write(path_t *path, cbmdirent_t *dent, uint8_t type,
   repad_filename(dent->name);
 
   if (append) {
+    if (eefs_in_use(dent))
+      return;
     res = eepromfs_open(dent->name, &buf->pvt.eefh, EEFS_MODE_APPEND);
   } else {
     res = eepromfs_open(dent->name, &buf->pvt.eefh, EEFS_MODE_WRITE);
@@ -301,18 +318,11 @@ static uint8_t eefs_delete(path_t *path, cbmdirent_t *dent) {
   (void)path;
 
   eefs_error_t res;
-  eefs_fh_t fh;
 
   repad_filename(dent->name);
 
-  /* the next file would get the entry that an open one still writes to */
-  if (eepromfs_open(dent->name, &fh, EEFS_MODE_READ) == EEFS_ERROR_OK)
-    for (buffer_t *buf = buffers; buf < buffers + CONFIG_BUFFER_COUNT; buf++)
-      if (buf->allocated && buf->refill == eefs_refill_write &&
-          buf->pvt.eefh.entry == fh.entry) {
-        set_error(ERROR_WRITE_FILE_OPEN);
-        return 255;
-      }
+  if (eefs_in_use(dent))
+    return 255;
 
   set_dirty_led(1);
 

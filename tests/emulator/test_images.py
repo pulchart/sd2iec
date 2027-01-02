@@ -245,6 +245,10 @@ class Formats(TestCase):
             self.assertStatus(dev.status(8), 60)
             dev.close(8, 4)
             self.assertStatus(dev.save(8, "@:" + name, SHORT), 60)
+        # M only reads in an image
+        dev.open(8, 4, "ONE,P,M")
+        self.assertStatus(dev.status(8), 0)
+        dev.close(8, 4)
         self.assertStatus(dev.save(8, "THIRD", DATA[:900]), 0)
         for channel in 2, 3:
             dev.write(8, channel, DATA[600:1200])

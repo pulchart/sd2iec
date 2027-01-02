@@ -1445,6 +1445,12 @@ void file_open(uint8_t secondary) {
     return;
   }
 
+  /* One channel writes to a file. A REL file grows in whole records, several channels may have it. */
+  if (filetype != TYPE_REL &&
+      (((mode == OPEN_APPEND || mode == OPEN_MODIFY) && partition[path.part].fop == &fatops && fat_in_use(&path, dent.pvt.fat.realname)) ||
+       (mode == OPEN_APPEND && partition[path.part].fop == &d64ops && d64_in_use(&path, &dent))))     /* ,M only reads there */
+    return;
+
   /* Grab a buffer */
   buf = alloc_buffer();
   if (!buf)
