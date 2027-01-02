@@ -1463,11 +1463,12 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
 
   if(!mode) {
     res = create_file(path, dent, TYPE_REL, buf, length);
-    bytesread = 1;
     ops_scratch[0] = length;
   } else {
     partition[path->part].fatfs->cdir = path->dir.fat;
     res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_WRITE | FA_READ | FA_OPEN_EXISTING);
+    if (res == FR_DENIED || res == FR_WRITE_PROTECTED)  /* locked, it can be read */
+      res = f_open(partition[path->part].fatfs, &buf->pvt.fat.fh, dent->pvt.fat.realname, FA_READ | FA_OPEN_EXISTING);
     if (res == FR_OK) {
       if (dent->opstype == OPSTYPE_FAT_X00) {
         res = f_lseek(&buf->pvt.fat.fh, P00_RECORDLEN_OFFSET);
@@ -1475,12 +1476,18 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
       if(res == FR_OK)
         /* read record length */
         res = f_read(&buf->pvt.fat.fh, ops_scratch, 1, &bytesread);
+      if (res == FR_OK && (bytesread != 1 || (uint8_t)(ops_scratch[0] - 1) >= MAX_RECORDLEN)) {
+        /* No record length, this is no REL file */
+        f_close(&buf->pvt.fat.fh);
+        set_error(ERROR_FILE_TYPE_MISMATCH);
+        return;
+      }
       if(!length)
         length = ops_scratch[0];
     }
   }
 
-  if (res != FR_OK || bytesread != 1) {
+  if (res != FR_OK) {
     parse_error(res,0);
     return;
   }
@@ -1488,6 +1495,8 @@ void fat_open_rel(path_t *path, cbmdirent_t *dent, buffer_t *buf, uint8_t length
   buf->pvt.fat.headersize = (uint8_t)buf->pvt.fat.fh.fptr;
   buf->recordlen  = length;
   mark_write_buffer(buf);
+  if (!(buf->pvt.fat.fh.flag & FA_WRITE))
+    buf->write   = 0;
   buf->read      = 1;
   buf->cleanup   = fat_file_close;
   buf->refill    = fat_file_sync;

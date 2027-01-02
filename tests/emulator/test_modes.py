@@ -239,6 +239,65 @@ class Names(TestCase):
             self.assertEqual(dev.load(8, name), data)
         self.assertStatus(dev.command(8, "R:SIXTEENCHARNAMEX=NEW"), 0)
 
+    @each(1, 2, 3, 4, 5)
+    def test_load_and_save_over_a_rel_file(self, mode):
+        """LOAD and SAVE with replace refuse a REL file and leave the card alone in XE{}."""
+        dev = self.mode(mode)
+        self.write_rel(dev, 2)
+        before = {name: self.card.read(name) for name in self.card.names()}
+        for name in "REC", "REC,L":
+            self.assertIsNone(dev.load(8, name))
+            self.assertStatus(dev.status(8), 64)
+        self.assertStatus(dev.save(8, "@:REC", NEW), 64)
+        self.power_off()
+        self.assertEqual({name: self.card.read(name) for name in self.card.names()}, before)
+
+    @each(1, 2, 3, 4, 5)
+    def test_locked_rel(self, mode):
+        """A locked REL file can be read in XE{}, but not written."""
+        self.write_rel(self.mode(mode), 3)
+        self.power_off()
+        file, = self.card.names()
+        self.card.read_only(file)
+        before = self.card.read(file)
+        dev = self.start()
+        dev.command(8, "XE%d" % mode)
+        dev.open(8, 2, "REC,L")
+        self.assertStatus(dev.status(8), 0)
+        for record in 3, 1, 2:
+            dev.write(8, 15, b"P\x62" + bytes([record, 0, 1]))
+            self.assertEqual(dev.read(8, 2), b"RECORD %d" % record)
+        self.assertFalse(dev.try_write(8, 2, "NEW"))
+        dev.close(8, 2)
+        self.power_off()
+        self.assertEqual(self.card.read(file), before)
+
+    def write_rel(self, dev, records):
+        dev.open(8, 2, "REC,L,\x14")
+        for record in range(1, records + 1):
+            dev.write(8, 15, b"P\x62" + bytes([record, 0, 1]))
+            dev.write(8, 2, b"RECORD %d" % record)
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+
+    def test_record_length(self):
+        """The longest record has 254 bytes, a file with another length is no REL file."""
+        dev = self.start({"LONG.REL": b"\xff" * 600, "NONE.REL": b"\0" * 600, "An empty one.REL": b""})
+        dev.command(8, "XE4")
+        for name in "LONG", "NONE", "\xc1N EMPTY ONE":
+            dev.open(8, 2, name + ",L")
+            self.assertStatus(dev.status(8), 64)
+            dev.close(8, 2)
+        dev.open(8, 2, b"REC,L,\xff")
+        self.assertStatus(dev.status(8), 31)
+        dev.close(8, 2)
+        dev.open(8, 2, b"REC,L,\xfe")
+        dev.write(8, 15, b"P\x62\3\0\1")
+        dev.write(8, 2, bytes(range(1, 255)))
+        dev.close(8, 2)
+        self.assertStatus(dev.status(8), 0)
+        self.assertEqual(self.card.read("rec.REL")[1 + 508:], bytes(range(1, 255)))
+
     @each(0, 1, 2, 3, 4, 5)
     def test_directory(self, mode):
         """XE{} makes directories, only XE5 takes names FAT can't store."""

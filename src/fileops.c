@@ -1241,6 +1241,10 @@ void file_open(uint8_t secondary) {
       mode = OPEN_WRITE;
       if((ptr = ustrchr(ptr, ',')))
         recordlen = *(++ptr);
+      if (recordlen > MAX_RECORDLEN) {
+        set_error(ERROR_SYNTAX_UNABLE);
+        return;
+      }
       i = 2;  // stop the scan
       break;
     }
@@ -1328,8 +1332,8 @@ void file_open(uint8_t secondary) {
      && !openflags      /* with V it is read like any other file, as a CVT */
 #endif
     ) {
-    /* requested type must be REL or DEL */
-    if(filetype != TYPE_REL && filetype != TYPE_DEL) {
+    /* requested type must be REL or DEL, LOAD and SAVE have no records */
+    if((filetype != TYPE_REL && filetype != TYPE_DEL) || secondary <= 1) {
       set_error(ERROR_FILE_TYPE_MISMATCH);
       return;
     }
