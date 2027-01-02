@@ -313,6 +313,23 @@ class Commands(TestCase):
                 self.assertRegex(dev.command(8, "UI"), "^73,")
         self.assertEqual(self.card.listing(), ["SUB", "SUB/ONE"])
 
+    def test_eeprom_replace(self):
+        """SAVE"@!:NAME" replaces the file in the EEPROM and writes nothing to the card."""
+        dev = self.start({"ONE": DATA})
+        self.assertStatus(dev.save(8, "@!:ONE", SHORT), 0)
+        self.assertEqual(dev.load(8, "!:ONE"), SHORT)
+        self.assertStatus(dev.save(8, "@!:ONE", DATA[:600]), 0)
+        self.assertEqual(dev.load(8, "!:ONE"), DATA[:600])
+        dev.open(8, 2, "!:TWO,P,W")
+        dev.open(8, 3, "@!:TWO,P,W")
+        self.assertStatus(dev.status(8), 60)
+        dev.close(8, 3)
+        dev.write(8, 2, SHORT)
+        dev.close(8, 2)
+        self.assertEqual(dev.load(8, "!:TWO"), SHORT)
+        self.assertEqual(self.card.listing(), ["ONE"])
+        self.assertEqual(self.card.read("ONE"), DATA)
+
     def test_eeprom_files(self):
         """A file in the EEPROM survives a power off."""
         dev = self.start({})

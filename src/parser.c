@@ -152,8 +152,11 @@ uint8_t parse_partition(uint8_t **buf) {
 
 #ifdef CONFIG_HAVE_EEPROMFS
   /* special case: recognize "!:" as alias for the eefs partition */
-  if (eefs_partition != 255 && (*buf)[0] == '!' && (*buf)[1] == ':') {
-    (*buf) += 2;
+  uint8_t *name = *buf;
+  if (*name == '@')             /* "@!:NAME" replaces a file */
+    name++;
+  if (eefs_partition != 255 && name[0] == '!' && name[1] == ':') {
+    *buf = name + 2;
 #ifdef CONFIG_MULTIDRIVE
     md_drive_given = 1;
 #endif
