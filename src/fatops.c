@@ -904,6 +904,9 @@ uint8_t fat_file_seek(buffer_t *buf, uint32_t position, uint8_t index) {
     buf->data[2]  = (buf->recordlen ? 255:13);
     buf->lastused = 2;
     buf->fptr     = position;
+    buf->sendeoi  = 1;
+    /* nothing follows, a REL file seeks again for every record */
+    f_lseek(&buf->pvt.fat.fh, f_size(&buf->pvt.fat.fh));
     set_error(ERROR_RECORD_MISSING);
   }
 

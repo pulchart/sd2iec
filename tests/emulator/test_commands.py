@@ -96,6 +96,16 @@ class Commands(TestCase):
         dev.write(8, 15, b"P\x02" + (5).to_bytes(4, "little"))
         self.assertEqual(dev.read(8, 2, 50), DATA[5:55])
 
+    def test_position_behind_the_end(self):
+        """P behind the end gives 50 and one CR, and the file can be positioned again."""
+        dev = self.start({"ONE": DATA})
+        dev.open(8, 2, "ONE,P,R")
+        self.assertStatus(dev.command(8, b"P\x02" + (len(DATA) + 600).to_bytes(4, "little")), 50)
+        self.assertEqual(dev.read(8, 2), b"\r")
+        self.assertIn(dev.try_read(8, 2, 20), (None, b"", b"\r"))
+        self.assertStatus(dev.command(8, b"P\x02" + bytes(4)), 0)
+        self.assertEqual(dev.read(8, 2, 20), DATA[:20])
+
     def test_position_in_d64(self):
         """P gives 31 for a file in a D64, reading goes on."""
         dev = self.start({"DISK.D64": self.disk(ONE=DATA)})
