@@ -1051,7 +1051,17 @@ static uint8_t take_record_select(void) {
 
 previous_file_t *previous_file(void) {
   previous_file_t *file = &previous_files[md_cur];
+  uint8_t name[CBM_NAME_LENGTH + 1];
 
+  /* After a file was written its name on the card is not known yet */
+  if (file->dent.name[0] && partition[file->path.part].fop == &fatops && !file->dent.pvt.fat.realname[0]) {
+    ustrcpy(name, file->dent.name);
+    if (first_match(&file->path, name, FLAG_HIDDEN, &file->dent) != 0) {
+      /* Hidden by its extension or deleted, the open tries the name itself */
+      ustrcpy(file->dent.name, name);
+      set_error(ERROR_OK);
+    }
+  }
   return file->dent.name[0] ? file : NULL;
 }
 
@@ -1388,6 +1398,7 @@ void file_open(uint8_t secondary) {
            memset(&dent, 0, sizeof(dent));
            ustrncpy(dent.name, fname, CBM_NAME_LENGTH);
         }
+        dent.pvt.fat.realname[0] = 0;   /* the new file can have another one */
 
         /* Delete the old file, but only if the new one can be created */
         if (partition[path.part].fop == &fatops &&

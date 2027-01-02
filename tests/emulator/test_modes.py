@@ -182,6 +182,41 @@ class Names(TestCase):
                 self.assertEqual(dev.directory(8)[1], {"REC": shown(file, "L")})
 
     @each(0, 1, 2, 3, 4, 5)
+    def test_load_after_save(self, mode):
+        """LOAD"*" after SAVE gives the saved file in XE{}."""
+        dev = self.mode(mode, {"OTHER": OLD})
+        for name in "FILE", "A/B", "CON", "\xc1b":
+            self.assertStatus(dev.save(8, ":" + name, NEW), 0)
+            self.assertEqual(dev.load(8, "*"), NEW)
+            self.assertEqual(dev.load(8, "*"), NEW)
+            self.assertStatus(dev.status(8), 0)
+
+    @each("XE0", "XE3", "XE4")
+    def test_load_after_save_with_an_extension(self, mode):
+        """LOAD"*" finds FOO.PRG after SAVE also if {} hides the extension."""
+        dev = self.start({"AAA": OLD})
+        dev.command(8, mode)
+        self.assertStatus(dev.save(8, "FOO.PRG", NEW), 0)
+        self.assertEqual(dev.load(8, "*"), NEW)
+
+    @each(0, 1, 2, 3, 4, 5)
+    def test_load_after_scratch(self, mode):
+        """LOAD"*" after the saved file was deleted gives 62 in XE{}, not another file."""
+        dev = self.mode(mode, {"AAA": OLD})
+        self.assertStatus(dev.save(8, "FILE", NEW), 0)
+        self.assertStatus(dev.command(8, "S:FILE"), 1)
+        self.assertIsNone(dev.load(8, "*"))
+        self.assertStatus(dev.status(8), 62)
+
+    def test_load_after_replace(self):
+        """LOAD"*" after SAVE"@:FOO*" gives the new file, which has no extension here."""
+        dev = self.start({"AAA": OLD, "FOOBAR.PRG": OLD})
+        for command in "XE4", "XE+", "XE0", "XE+":
+            dev.command(8, command)
+        self.assertStatus(dev.save(8, "@:FOO*", NEW), 0)
+        self.assertEqual(dev.load(8, "*"), NEW)
+
+    @each(0, 1, 2, 3, 4, 5)
     def test_change_an_open_file(self, mode):
         """A file cannot be renamed, deleted or get a type while it is written in XE{}."""
         dev = self.mode(mode, {"OTHER": OLD, "FILE": OLD})
